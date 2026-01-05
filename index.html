@@ -1,0 +1,1232 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mermaid Flowchart Viewer</title>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js"></script>
+    <style>
+        :root {
+            --bg-primary: #0d0f12;
+            --bg-secondary: #14171c;
+            --bg-tertiary: #1a1d23;
+            --bg-hover: #22262e;
+            --text-primary: #e4e4e7;
+            --text-secondary: #a1a1aa;
+            --text-muted: #71717a;
+            --accent: #3b82f6;
+            --accent-hover: #60a5fa;
+            --accent-glow: rgba(59, 130, 246, 0.4);
+            --border: #27272a;
+            --border-hover: #3f3f46;
+            --error: #ef4444;
+            --success: #22c55e;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'JetBrains Mono', monospace;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+        }
+
+        /* Прокрутка отключена только на экране просмотра */
+        body.viewing {
+            overflow: hidden;
+        }
+
+        /* === ЭКРАН ЗАГРУЗКИ === */
+        #loadScreen {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 2rem;
+            animation: fadeIn 0.3s ease;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .load-container {
+            width: 100%;
+            max-width: 800px;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 2rem;
+        }
+
+        .header h1 {
+            font-size: 1.75rem;
+            font-weight: 600;
+            letter-spacing: -0.02em;
+            margin-bottom: 0.5rem;
+            background: linear-gradient(135deg, var(--text-primary) 0%, var(--text-secondary) 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .header p {
+            color: var(--text-muted);
+            font-size: 0.875rem;
+        }
+
+        .input-panel {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.5rem;
+            margin-bottom: 1rem;
+        }
+
+        .textarea-wrapper {
+            position: relative;
+        }
+
+        #codeInput {
+            width: 100%;
+            height: 350px;
+            background: var(--bg-tertiary);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 1rem;
+            color: var(--text-primary);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.875rem;
+            line-height: 1.6;
+            resize: none;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        #codeInput:focus {
+            outline: none;
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px var(--accent-glow);
+        }
+
+        #codeInput::placeholder {
+            color: var(--text-muted);
+        }
+
+        /* Drag-and-drop зона */
+        .dropzone {
+            margin-top: 1rem;
+            padding: 1.5rem;
+            border: 2px dashed var(--border);
+            border-radius: 8px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .dropzone:hover,
+        .dropzone.dragover {
+            border-color: var(--accent);
+            background: rgba(59, 130, 246, 0.05);
+        }
+
+        .dropzone.dragover {
+            transform: scale(1.01);
+        }
+
+        .dropzone-icon {
+            width: 48px;
+            height: 48px;
+            margin: 0 auto 0.75rem;
+            opacity: 0.5;
+        }
+
+        .dropzone-text {
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+            margin-bottom: 0.5rem;
+        }
+
+        .dropzone-hint {
+            color: var(--text-muted);
+            font-size: 0.75rem;
+        }
+
+        #fileInput {
+            display: none;
+        }
+
+        /* Кнопки */
+        .actions {
+            display: flex;
+            gap: 1rem;
+            margin-top: 1.5rem;
+        }
+
+        .btn {
+            flex: 1;
+            padding: 0.875rem 1.5rem;
+            border: none;
+            border-radius: 8px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.875rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .btn-primary {
+            background: var(--accent);
+            color: white;
+        }
+
+        .btn-primary:hover:not(:disabled) {
+            background: var(--accent-hover);
+            box-shadow: 0 0 20px var(--accent-glow);
+        }
+
+        .btn-primary:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .btn-secondary {
+            background: var(--bg-tertiary);
+            color: var(--text-secondary);
+            border: 1px solid var(--border);
+        }
+
+        .btn-secondary:hover {
+            background: var(--bg-hover);
+            border-color: var(--border-hover);
+        }
+
+        /* Спиннер загрузки */
+        .spinner {
+            display: none;
+            width: 18px;
+            height: 18px;
+            border: 2px solid transparent;
+            border-top-color: currentColor;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            margin-right: 0.5rem;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .btn.loading .spinner {
+            display: inline-block;
+        }
+
+        .btn.loading .btn-text {
+            opacity: 0.7;
+        }
+
+        /* === ЭКРАН ПРОСМОТРА === */
+        #viewScreen {
+            display: none;
+            width: 100vw;
+            height: 100vh;
+            position: relative;
+            background: var(--bg-primary);
+        }
+
+        #diagramContainer {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+
+        #diagramContainer svg {
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Плавающая панель управления */
+        .controls-panel {
+            position: fixed;
+            bottom: 1.5rem;
+            right: 1.5rem;
+            display: flex;
+            gap: 0.5rem;
+            padding: 0.5rem;
+            background: rgba(20, 23, 28, 0.85);
+            backdrop-filter: blur(12px);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            z-index: 100;
+        }
+
+        .control-btn {
+            width: 40px;
+            height: 40px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 8px;
+            color: var(--text-secondary);
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .control-btn:hover {
+            background: var(--bg-hover);
+            border-color: var(--border);
+            color: var(--text-primary);
+        }
+
+        .control-btn:active {
+            transform: scale(0.95);
+        }
+
+        .control-btn svg {
+            width: 20px;
+            height: 20px;
+        }
+
+        .zoom-indicator {
+            display: flex;
+            align-items: center;
+            padding: 0 0.75rem;
+            color: var(--text-muted);
+            font-size: 0.75rem;
+            min-width: 60px;
+            justify-content: center;
+        }
+
+        .divider {
+            width: 1px;
+            background: var(--border);
+            margin: 0.25rem 0;
+        }
+
+        /* Кнопка "Новая диаграмма" */
+        .top-controls {
+            position: fixed;
+            top: 1.5rem;
+            left: 1.5rem;
+            z-index: 100;
+        }
+
+        .back-btn {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.625rem 1rem;
+            background: rgba(20, 23, 28, 0.85);
+            backdrop-filter: blur(12px);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            color: var(--text-secondary);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.8125rem;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .back-btn:hover {
+            background: var(--bg-hover);
+            color: var(--text-primary);
+        }
+
+        .back-btn svg {
+            width: 16px;
+            height: 16px;
+        }
+
+        /* Toast уведомления */
+        .toast {
+            position: fixed;
+            top: 1.5rem;
+            left: 50%;
+            transform: translateX(-50%) translateY(-100px);
+            padding: 0.875rem 1.25rem;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            color: var(--text-primary);
+            font-size: 0.875rem;
+            z-index: 1000;
+            opacity: 0;
+            transition: all 0.3s ease;
+            max-width: 500px;
+        }
+
+        .toast.show {
+            transform: translateX(-50%) translateY(0);
+            opacity: 1;
+        }
+
+        .toast.error {
+            border-color: var(--error);
+            background: rgba(239, 68, 68, 0.1);
+        }
+
+        .toast.success {
+            border-color: var(--success);
+            background: rgba(34, 197, 94, 0.1);
+        }
+
+        /* Индикатор загрузки диаграммы */
+        .loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: var(--bg-primary);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 200;
+        }
+
+        .loading-overlay.show {
+            display: flex;
+        }
+
+        .loading-spinner {
+            width: 48px;
+            height: 48px;
+            border: 3px solid var(--border);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        .loading-text {
+            margin-top: 1rem;
+            color: var(--text-muted);
+            font-size: 0.875rem;
+        }
+
+        /* Fullscreen */
+        :fullscreen #viewScreen,
+        :-webkit-full-screen #viewScreen {
+            background: var(--bg-primary);
+        }
+
+        /* === ПАНЕЛЬ ПОИСКА === */
+        .search-panel {
+            position: fixed;
+            top: 1.5rem;
+            right: 1.5rem;
+            display: none;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem 0.75rem;
+            background: rgba(20, 23, 28, 0.9);
+            backdrop-filter: blur(12px);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            z-index: 100;
+        }
+
+        .search-panel.show {
+            display: flex;
+        }
+
+        .search-input {
+            width: 200px;
+            padding: 0.5rem 0.75rem;
+            background: var(--bg-tertiary);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            color: var(--text-primary);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.8125rem;
+            outline: none;
+            transition: border-color 0.15s ease;
+        }
+
+        .search-input:focus {
+            border-color: var(--accent);
+        }
+
+        .search-input::placeholder {
+            color: var(--text-muted);
+        }
+
+        .search-counter {
+            color: var(--text-muted);
+            font-size: 0.75rem;
+            min-width: 45px;
+            text-align: center;
+        }
+
+        .search-nav-btn {
+            width: 28px;
+            height: 28px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 4px;
+            color: var(--text-secondary);
+            cursor: pointer;
+            font-size: 0.875rem;
+            transition: all 0.15s ease;
+        }
+
+        .search-nav-btn:hover {
+            background: var(--bg-hover);
+            border-color: var(--border);
+            color: var(--text-primary);
+        }
+
+        .search-nav-btn:disabled {
+            opacity: 0.3;
+            cursor: not-allowed;
+        }
+
+        /* Подсветка найденных элементов */
+        .search-highlight {
+            fill: rgba(251, 191, 36, 0.3) !important;
+            stroke: #f59e0b !important;
+            stroke-width: 2px !important;
+        }
+
+        .search-highlight-current {
+            fill: rgba(251, 191, 36, 0.5) !important;
+            stroke: #f59e0b !important;
+            stroke-width: 3px !important;
+        }
+    </style>
+</head>
+<body>
+    <!-- Экран загрузки -->
+    <div id="loadScreen">
+        <div class="load-container">
+            <div class="header">
+                <h1>Mermaid Flowchart Viewer</h1>
+                <p>Просмотр больших Mermaid диаграмм с зумом и навигацией</p>
+            </div>
+
+            <div class="input-panel">
+                <div class="textarea-wrapper">
+                    <textarea
+                        id="codeInput"
+                        placeholder="flowchart TD&#10;    A[Start] --> B{Decision}&#10;    B -->|Yes| C[Action 1]&#10;    B -->|No| D[Action 2]&#10;    C --> E[End]&#10;    D --> E"
+                        spellcheck="false"
+                    ></textarea>
+                </div>
+
+                <div class="dropzone" id="dropzone">
+                    <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <path d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                    </svg>
+                    <p class="dropzone-text">Перетащите файл сюда или нажмите для выбора</p>
+                    <p class="dropzone-hint">Поддерживаются .md, .mmd, .txt файлы</p>
+                    <input type="file" id="fileInput" accept=".md,.mmd,.txt">
+                </div>
+
+                <div class="actions">
+                    <button class="btn btn-secondary" id="clearBtn">Очистить</button>
+                    <button class="btn btn-primary" id="renderBtn">
+                        <span class="spinner"></span>
+                        <span class="btn-text">Отобразить диаграмму</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Экран просмотра -->
+    <div id="viewScreen">
+        <div class="top-controls">
+            <button class="back-btn" id="backBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M19 12H5M12 19l-7-7 7-7"/>
+                </svg>
+                Новая диаграмма
+            </button>
+        </div>
+
+        <!-- Панель поиска -->
+        <div class="search-panel" id="searchPanel">
+            <input type="text" class="search-input" id="searchInput" placeholder="Поиск по диаграмме..." spellcheck="false">
+            <span class="search-counter" id="searchCounter">0/0</span>
+            <button class="search-nav-btn" id="searchPrevBtn" title="Предыдущий (Shift+Enter)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                    <path d="M18 15l-6-6-6 6"/>
+                </svg>
+            </button>
+            <button class="search-nav-btn" id="searchNextBtn" title="Следующий (Enter)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                    <path d="M6 9l6 6 6-6"/>
+                </svg>
+            </button>
+            <button class="search-nav-btn" id="searchCloseBtn" title="Закрыть (Escape)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                    <path d="M18 6L6 18M6 6l12 12"/>
+                </svg>
+            </button>
+        </div>
+
+        <div id="diagramContainer"></div>
+
+        <div class="controls-panel">
+            <button class="control-btn" id="zoomOutBtn" title="Уменьшить (-)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="8"/>
+                    <path d="M21 21l-4.35-4.35M8 11h6"/>
+                </svg>
+            </button>
+            <div class="zoom-indicator" id="zoomIndicator">100%</div>
+            <button class="control-btn" id="zoomInBtn" title="Увеличить (+)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="8"/>
+                    <path d="M21 21l-4.35-4.35M11 8v6M8 11h6"/>
+                </svg>
+            </button>
+            <div class="divider"></div>
+            <button class="control-btn" id="fitBtn" title="Вписать в экран">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
+                </svg>
+            </button>
+            <button class="control-btn" id="resetBtn" title="Сброс (100%)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                    <path d="M3 3v5h5"/>
+                </svg>
+            </button>
+            <div class="divider"></div>
+            <button class="control-btn" id="fullscreenBtn" title="Полноэкранный режим">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+                </svg>
+            </button>
+        </div>
+    </div>
+
+    <!-- Индикатор загрузки -->
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="loading-spinner"></div>
+        <p class="loading-text">Обработка диаграммы...</p>
+    </div>
+
+    <!-- Toast уведомление -->
+    <div class="toast" id="toast"></div>
+
+    <script type="module">
+        (async function init() {
+            console.log('Mermaid Viewer: Initializing...');
+
+            // DOM элементы
+            const loadScreen = document.getElementById('loadScreen');
+            const viewScreen = document.getElementById('viewScreen');
+            const codeInput = document.getElementById('codeInput');
+            const dropzone = document.getElementById('dropzone');
+            const fileInput = document.getElementById('fileInput');
+            const renderBtn = document.getElementById('renderBtn');
+            const clearBtn = document.getElementById('clearBtn');
+            const backBtn = document.getElementById('backBtn');
+            const diagramContainer = document.getElementById('diagramContainer');
+            const loadingOverlay = document.getElementById('loadingOverlay');
+            const toast = document.getElementById('toast');
+            const zoomIndicator = document.getElementById('zoomIndicator');
+            const zoomInBtn = document.getElementById('zoomInBtn');
+            const zoomOutBtn = document.getElementById('zoomOutBtn');
+            const fitBtn = document.getElementById('fitBtn');
+            const resetBtn = document.getElementById('resetBtn');
+            const fullscreenBtn = document.getElementById('fullscreenBtn');
+
+            // Элементы поиска
+            const searchPanel = document.getElementById('searchPanel');
+            const searchInput = document.getElementById('searchInput');
+            const searchCounter = document.getElementById('searchCounter');
+            const searchPrevBtn = document.getElementById('searchPrevBtn');
+            const searchNextBtn = document.getElementById('searchNextBtn');
+            const searchCloseBtn = document.getElementById('searchCloseBtn');
+
+            let mermaid = null;
+            let elkLoaded = false;
+            let panZoomInstance = null;
+            let renderCount = 0;
+
+            // Состояние поиска
+            let searchResults = [];
+            let currentSearchIndex = -1;
+            let highlightedElements = [];
+
+            // === УТИЛИТЫ ===
+            function showToast(message, type = 'info') {
+                toast.textContent = message;
+                toast.className = 'toast ' + type;
+                toast.classList.add('show');
+                setTimeout(() => toast.classList.remove('show'), 5000);
+            }
+
+            function showLoading(show) {
+                loadingOverlay.classList.toggle('show', show);
+            }
+
+            function setButtonLoading(btn, loading) {
+                btn.classList.toggle('loading', loading);
+                btn.disabled = loading;
+            }
+
+            function updateZoomIndicator() {
+                if (panZoomInstance) {
+                    const zoom = panZoomInstance.getZoom();
+                    zoomIndicator.textContent = Math.round(zoom * 100) + '%';
+                }
+            }
+
+            // === ФУНКЦИИ ПОИСКА ===
+            function openSearch() {
+                searchPanel.classList.add('show');
+                searchInput.focus();
+                searchInput.select();
+            }
+
+            function closeSearch() {
+                searchPanel.classList.remove('show');
+                clearSearchHighlights();
+                searchInput.value = '';
+                searchResults = [];
+                currentSearchIndex = -1;
+                updateSearchCounter();
+            }
+
+            function clearSearchHighlights() {
+                highlightedElements.forEach(el => {
+                    el.classList.remove('search-highlight', 'search-highlight-current');
+                });
+                highlightedElements = [];
+            }
+
+            function updateSearchCounter() {
+                if (searchResults.length === 0) {
+                    searchCounter.textContent = '0/0';
+                } else {
+                    searchCounter.textContent = `${currentSearchIndex + 1}/${searchResults.length}`;
+                }
+                searchPrevBtn.disabled = searchResults.length === 0;
+                searchNextBtn.disabled = searchResults.length === 0;
+            }
+
+            function searchInDiagram(query) {
+                clearSearchHighlights();
+                searchResults = [];
+                currentSearchIndex = -1;
+
+                if (!query || query.trim().length === 0) {
+                    updateSearchCounter();
+                    return;
+                }
+
+                const lowerQuery = query.toLowerCase();
+                const svg = diagramContainer.querySelector('svg');
+                if (!svg) return;
+
+                // Ищем во всех текстовых элементах
+                const textElements = svg.querySelectorAll('text, tspan, foreignObject span, foreignObject div');
+                textElements.forEach(el => {
+                    const text = el.textContent || '';
+                    if (text.toLowerCase().includes(lowerQuery)) {
+                        // Находим родительский узел (rect, polygon, circle и т.д.)
+                        let node = el.closest('g.node, g.cluster, g.edgeLabel');
+                        if (node) {
+                            // Проверяем, не добавлен ли уже этот узел
+                            if (!searchResults.includes(node)) {
+                                searchResults.push(node);
+                            }
+                        }
+                    }
+                });
+
+                if (searchResults.length > 0) {
+                    currentSearchIndex = 0;
+                    highlightResults();
+                    navigateToResult(0);
+                }
+
+                updateSearchCounter();
+            }
+
+            function highlightResults() {
+                clearSearchHighlights();
+                searchResults.forEach((node, index) => {
+                    // Подсвечиваем shape элементы внутри узла
+                    const shapes = node.querySelectorAll('rect, polygon, circle, ellipse, path');
+                    shapes.forEach(shape => {
+                        if (index === currentSearchIndex) {
+                            shape.classList.add('search-highlight-current');
+                        } else {
+                            shape.classList.add('search-highlight');
+                        }
+                        highlightedElements.push(shape);
+                    });
+                });
+            }
+
+            function navigateToResult(index) {
+                if (searchResults.length === 0) return;
+
+                // Обновляем индекс с циклическим переходом
+                if (index < 0) index = searchResults.length - 1;
+                if (index >= searchResults.length) index = 0;
+                currentSearchIndex = index;
+
+                highlightResults();
+                updateSearchCounter();
+
+                // Центрируем вид на найденном элементе
+                const node = searchResults[currentSearchIndex];
+                if (!node || !panZoomInstance) return;
+
+                const svg = diagramContainer.querySelector('svg');
+                if (!svg) return;
+
+                // Получаем bounding box элемента
+                const bbox = node.getBBox();
+                const ctm = node.getCTM();
+                const svgPoint = svg.createSVGPoint();
+
+                // Центр элемента
+                svgPoint.x = bbox.x + bbox.width / 2;
+                svgPoint.y = bbox.y + bbox.height / 2;
+
+                // Преобразуем в координаты viewport
+                const transformedPoint = svgPoint.matrixTransform(ctm);
+
+                // Получаем текущий зум и размеры
+                const zoom = panZoomInstance.getZoom();
+                const sizes = panZoomInstance.getSizes();
+
+                // Вычисляем новую позицию pan, чтобы центрировать элемент
+                const newPanX = sizes.width / 2 - transformedPoint.x * zoom;
+                const newPanY = sizes.height / 2 - transformedPoint.y * zoom;
+
+                panZoomInstance.pan({ x: newPanX, y: newPanY });
+            }
+
+            function nextSearchResult() {
+                navigateToResult(currentSearchIndex + 1);
+            }
+
+            function prevSearchResult() {
+                navigateToResult(currentSearchIndex - 1);
+            }
+
+            // === ЗАГРУЗКА MERMAID ===
+            try {
+                console.log('Loading Mermaid...');
+                const mermaidModule = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
+                mermaid = mermaidModule.default;
+                console.log('Mermaid loaded successfully');
+
+                // Попытка загрузить ELK layout
+                try {
+                    console.log('Loading ELK layout...');
+                    const elkModule = await import('https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk@0.1.4/dist/mermaid-layout-elk.esm.min.mjs');
+                    mermaid.registerLayoutLoaders(elkModule.default);
+                    elkLoaded = true;
+                    console.log('ELK layout loaded successfully');
+                } catch (e) {
+                    console.warn('ELK layout not available, using dagre:', e.message);
+                }
+
+                // Инициализация Mermaid
+                mermaid.initialize({
+                    startOnLoad: false,
+                    theme: 'base',
+                    securityLevel: 'loose',
+                    maxTextSize: 5000000,
+                    flowchart: {
+                        useMaxWidth: false,
+                        htmlLabels: true,
+                        curve: 'basis',
+                        nodeSpacing: 50,
+                        rankSpacing: 80,
+                        padding: 20
+                    },
+                    themeVariables: {
+                        // Стиль как в Obsidian
+                        fontSize: '16px',
+                        fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+
+                        // Фон диаграммы
+                        background: 'transparent',
+
+                        // Прямоугольные узлы (основные)
+                        primaryColor: '#d4edfc',
+                        primaryBorderColor: '#f89c2b',
+                        primaryTextColor: '#1a1a1a',
+
+                        // Вторичные узлы
+                        secondaryColor: '#ffe6cc',
+                        secondaryBorderColor: '#f89c2b',
+                        secondaryTextColor: '#1a1a1a',
+
+                        // Третичные узлы (ромбы/decision)
+                        tertiaryColor: '#cce5ff',
+                        tertiaryBorderColor: '#f89c2b',
+                        tertiaryTextColor: '#1a1a1a',
+
+                        // Линии и стрелки
+                        lineColor: '#666666',
+
+                        // Текст на линиях (светлый фон для читабельности)
+                        edgeLabelBackground: '#e8f4fc',
+
+                        // Узлы
+                        nodeBorder: '#f89c2b',
+                        nodeTextColor: '#1a1a1a',
+
+                        // Кластеры/subgraph
+                        clusterBkg: 'rgba(255,255,255,0.05)',
+                        clusterBorder: '#555555'
+                    }
+                });
+                console.log('Mermaid initialized');
+
+            } catch (error) {
+                console.error('Failed to load Mermaid:', error);
+                showToast('Ошибка загрузки Mermaid. Проверьте интернет-соединение.', 'error');
+                renderBtn.disabled = true;
+                return;
+            }
+
+            // === ИЗВЛЕЧЕНИЕ MERMAID КОДА ===
+            function extractMermaidCode(content) {
+                const mermaidBlockRegex = /```mermaid\s*([\s\S]*?)```/i;
+                const match = content.match(mermaidBlockRegex);
+                if (match && match[1]) {
+                    return match[1].trim();
+                }
+                return content.trim();
+            }
+
+            // === ОБРАБОТКА ФАЙЛОВ ===
+            function handleFile(file) {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const content = e.target.result;
+                    const mermaidCode = extractMermaidCode(content);
+                    codeInput.value = mermaidCode;
+                    showToast('Файл загружен: ' + file.name, 'success');
+                };
+                reader.onerror = () => {
+                    showToast('Ошибка чтения файла', 'error');
+                };
+                reader.readAsText(file);
+            }
+
+            // === РЕНДЕРИНГ ДИАГРАММЫ ===
+            async function renderDiagram() {
+                let code = codeInput.value.trim();
+
+                if (!code) {
+                    showToast('Введите код диаграммы', 'error');
+                    return;
+                }
+
+                // Автоматически извлекаем mermaid код если вставлен markdown
+                code = extractMermaidCode(code);
+
+                if (!code) {
+                    showToast('Не найден код диаграммы', 'error');
+                    return;
+                }
+
+                if (!mermaid) {
+                    showToast('Mermaid не загружен', 'error');
+                    return;
+                }
+
+                setButtonLoading(renderBtn, true);
+                showLoading(true);
+
+                try {
+                    if (panZoomInstance) {
+                        panZoomInstance.destroy();
+                        panZoomInstance = null;
+                    }
+
+                    diagramContainer.innerHTML = '';
+                    const id = 'mermaid-' + (++renderCount);
+
+                    let codeToRender = code;
+                    if (elkLoaded && !code.includes('layout:') && !code.includes('%%{init:')) {
+                        if (code.match(/^(flowchart|graph)\s/im)) {
+                            codeToRender = `%%{init: {"flowchart": {"defaultRenderer": "elk"}} }%%\n` + code;
+                        }
+                    }
+
+                    console.log('Rendering diagram...');
+                    const { svg } = await mermaid.render(id, codeToRender);
+                    diagramContainer.innerHTML = svg;
+
+                    loadScreen.style.display = 'none';
+                    viewScreen.style.display = 'block';
+                    document.body.classList.add('viewing');
+
+                    await new Promise(resolve => setTimeout(resolve, 100));
+
+                    const svgElement = diagramContainer.querySelector('svg');
+                    if (svgElement) {
+                        svgElement.style.width = '100%';
+                        svgElement.style.height = '100%';
+
+                        panZoomInstance = svgPanZoom(svgElement, {
+                            zoomEnabled: true,
+                            controlIconsEnabled: false,
+                            fit: true,
+                            center: true,
+                            minZoom: 0.1,
+                            maxZoom: 100,
+                            zoomScaleSensitivity: 0.3,
+                            mouseWheelZoomEnabled: false, // Отключаем встроенный zoom по wheel
+                            preventMouseEventsDefault: true,
+                            onZoom: updateZoomIndicator,
+                            onPan: updateZoomIndicator
+                        });
+
+                        // Custom wheel handler для MacBook trackpad:
+                        // - Свайп двумя пальцами (wheel без Ctrl) = pan
+                        // - Pinch (wheel с Ctrl) = zoom
+                        svgElement.addEventListener('wheel', (e) => {
+                            e.preventDefault();
+
+                            if (e.ctrlKey || e.metaKey) {
+                                // Pinch-to-zoom на Mac trackpad (ctrlKey устанавливается браузером при pinch)
+                                // deltaY > 0 = pinch out (отдаление), deltaY < 0 = pinch in (приближение)
+                                const zoomFactor = e.deltaY > 0 ? 0.95 : 1.05;
+                                panZoomInstance.zoomBy(zoomFactor);
+                            } else {
+                                // Pan (свайп двумя пальцами на trackpad)
+                                const pan = panZoomInstance.getPan();
+                                panZoomInstance.pan({
+                                    x: pan.x - e.deltaX,
+                                    y: pan.y - e.deltaY
+                                });
+                            }
+                            updateZoomIndicator();
+                        }, { passive: false });
+
+                        // Умный зум: для больших диаграмм устанавливаем читаемый масштаб
+                        const sizes = panZoomInstance.getSizes();
+                        const realZoom = sizes.realZoom;
+                        const MIN_REAL_ZOOM = 0.12; // 12% реального масштаба = читаемый текст
+
+                        console.log('Initial realZoom:', realZoom, 'ViewBox:', sizes.viewBox.width, 'x', sizes.viewBox.height);
+
+                        if (realZoom < MIN_REAL_ZOOM) {
+                            // Вычисляем множитель зума для достижения читаемого масштаба
+                            const zoomMultiplier = MIN_REAL_ZOOM / realZoom;
+                            panZoomInstance.zoom(zoomMultiplier);
+
+                            // Позиционируем на ВЕРХ диаграммы по центру
+                            const newSizes = panZoomInstance.getSizes();
+                            const scaledWidth = newSizes.viewBox.width * zoomMultiplier * realZoom;
+                            panZoomInstance.pan({
+                                x: (newSizes.width - scaledWidth) / 2,
+                                y: 50 // Небольшой отступ от верха
+                            });
+                            console.log('Applied smart zoom:', zoomMultiplier.toFixed(1), 'x, positioned at top');
+                        }
+                        updateZoomIndicator();
+                    }
+
+                    showToast('Диаграмма отображена', 'success');
+                    console.log('Diagram rendered successfully');
+
+                } catch (error) {
+                    console.error('Render error:', error);
+                    showToast('Ошибка: ' + (error.message || 'Не удалось отобразить диаграмму'), 'error');
+                } finally {
+                    setButtonLoading(renderBtn, false);
+                    showLoading(false);
+                }
+            }
+
+            // === EVENT LISTENERS ===
+
+            // Drag and drop
+            dropzone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                dropzone.classList.add('dragover');
+            });
+
+            dropzone.addEventListener('dragleave', () => {
+                dropzone.classList.remove('dragover');
+            });
+
+            dropzone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dropzone.classList.remove('dragover');
+                if (e.dataTransfer.files.length > 0) {
+                    handleFile(e.dataTransfer.files[0]);
+                }
+            });
+
+            dropzone.addEventListener('click', () => fileInput.click());
+
+            fileInput.addEventListener('change', (e) => {
+                if (e.target.files.length > 0) {
+                    handleFile(e.target.files[0]);
+                }
+            });
+
+            // Zoom controls
+            zoomInBtn.addEventListener('click', () => {
+                if (panZoomInstance) {
+                    panZoomInstance.zoomIn();
+                    updateZoomIndicator();
+                }
+            });
+
+            zoomOutBtn.addEventListener('click', () => {
+                if (panZoomInstance) {
+                    panZoomInstance.zoomOut();
+                    updateZoomIndicator();
+                }
+            });
+
+            fitBtn.addEventListener('click', () => {
+                if (panZoomInstance) {
+                    panZoomInstance.fit();
+                    panZoomInstance.center();
+                    updateZoomIndicator();
+                }
+            });
+
+            resetBtn.addEventListener('click', () => {
+                if (panZoomInstance) {
+                    panZoomInstance.resetZoom();
+                    panZoomInstance.center();
+                    updateZoomIndicator();
+                }
+            });
+
+            // Fullscreen
+            fullscreenBtn.addEventListener('click', () => {
+                if (!document.fullscreenElement) {
+                    viewScreen.requestFullscreen().catch(() => {
+                        showToast('Не удалось войти в полноэкранный режим', 'error');
+                    });
+                } else {
+                    document.exitFullscreen();
+                }
+            });
+
+            document.addEventListener('fullscreenchange', () => {
+                if (panZoomInstance) {
+                    setTimeout(() => {
+                        panZoomInstance.resize();
+                        panZoomInstance.fit();
+                        panZoomInstance.center();
+                        updateZoomIndicator();
+                    }, 100);
+                }
+            });
+
+            // Navigation
+            backBtn.addEventListener('click', () => {
+                viewScreen.style.display = 'none';
+                loadScreen.style.display = 'flex';
+                document.body.classList.remove('viewing');
+                closeSearch(); // Закрываем поиск при выходе
+                if (panZoomInstance) {
+                    panZoomInstance.destroy();
+                    panZoomInstance = null;
+                }
+            });
+
+            clearBtn.addEventListener('click', () => {
+                codeInput.value = '';
+                codeInput.focus();
+            });
+
+            renderBtn.addEventListener('click', renderDiagram);
+
+            // === ОБРАБОТЧИКИ ПОИСКА ===
+            searchInput.addEventListener('input', (e) => {
+                searchInDiagram(e.target.value);
+            });
+
+            searchNextBtn.addEventListener('click', nextSearchResult);
+            searchPrevBtn.addEventListener('click', prevSearchResult);
+            searchCloseBtn.addEventListener('click', closeSearch);
+
+            searchInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (e.shiftKey) {
+                        prevSearchResult();
+                    } else {
+                        nextSearchResult();
+                    }
+                } else if (e.key === 'Escape') {
+                    closeSearch();
+                }
+            });
+
+            // Keyboard shortcuts
+            document.addEventListener('keydown', (e) => {
+                // Cmd+Enter — рендеринг диаграммы
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    if (loadScreen.style.display !== 'none') {
+                        renderDiagram();
+                    }
+                }
+
+                // Cmd+F — открыть поиск (только на экране просмотра)
+                if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+                    if (viewScreen.style.display !== 'none') {
+                        e.preventDefault();
+                        openSearch();
+                    }
+                }
+
+                // Escape — закрыть поиск
+                if (e.key === 'Escape' && searchPanel.classList.contains('show')) {
+                    closeSearch();
+                }
+            });
+
+            // Window resize
+            window.addEventListener('resize', () => {
+                if (panZoomInstance) {
+                    panZoomInstance.resize();
+                    updateZoomIndicator();
+                }
+            });
+
+            // LocalStorage
+            const savedCode = localStorage.getItem('mermaid-code');
+            if (savedCode) {
+                codeInput.value = savedCode;
+            }
+
+            let saveTimeout;
+            codeInput.addEventListener('input', () => {
+                clearTimeout(saveTimeout);
+                saveTimeout = setTimeout(() => {
+                    localStorage.setItem('mermaid-code', codeInput.value);
+                }, 500);
+            });
+
+            console.log('Mermaid Viewer: Ready!');
+        })();
+    </script>
+</body>
+</html>
