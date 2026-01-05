@@ -964,11 +964,19 @@
                     diagramContainer.innerHTML = '';
                     const id = 'mermaid-' + (++renderCount);
 
-                    let codeToRender = code;
-                    if (elkLoaded && !code.includes('layout:') && !code.includes('%%{init:')) {
-                        if (code.match(/^(flowchart|graph)\s/im)) {
-                            codeToRender = `%%{init: {"flowchart": {"defaultRenderer": "elk"}} }%%\n` + code;
-                        }
+                    // Принудительно удаляем init из файла и используем dagre с компактным spacing
+                    let codeToRender = code.replace(/%%\{init:[\s\S]*?\}%%\s*/gi, '');
+                    if (code.match(/^(flowchart|graph)\s/im)) {
+                        // dagre поддерживает nodeSpacing, ELK - нет
+                        const compactConfig = {
+                            flowchart: {
+                                wrappingWidth: 450,   // ширина узлов (текст переносится)
+                                nodeSpacing: 25,      // горизонтальное расстояние между узлами
+                                rankSpacing: 30,      // вертикальное расстояние между уровнями
+                                padding: 15
+                            }
+                        };
+                        codeToRender = `%%{init: ${JSON.stringify(compactConfig)} }%%\n` + codeToRender;
                     }
 
                     console.log('Rendering diagram...');
