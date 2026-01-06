@@ -792,30 +792,30 @@
                 const node = searchResults[currentSearchIndex];
                 if (!node || !panZoomInstance) return;
 
-                const svg = diagramContainer.querySelector('svg');
-                if (!svg) return;
+                // Используем getBoundingClientRect для надёжного определения позиции
+                const nodeRect = node.getBoundingClientRect();
+                const containerRect = diagramContainer.getBoundingClientRect();
 
-                // Получаем bounding box элемента
-                const bbox = node.getBBox();
-                const ctm = node.getCTM();
-                const svgPoint = svg.createSVGPoint();
+                // Центр элемента на экране
+                const nodeCenterX = nodeRect.left + nodeRect.width / 2;
+                const nodeCenterY = nodeRect.top + nodeRect.height / 2;
 
-                // Центр элемента
-                svgPoint.x = bbox.x + bbox.width / 2;
-                svgPoint.y = bbox.y + bbox.height / 2;
+                // Центр контейнера на экране
+                const containerCenterX = containerRect.left + containerRect.width / 2;
+                const containerCenterY = containerRect.top + containerRect.height / 2;
 
-                // Преобразуем в координаты viewport
-                const transformedPoint = svgPoint.matrixTransform(ctm);
+                // Разница - насколько нужно сдвинуть pan
+                const deltaX = containerCenterX - nodeCenterX;
+                const deltaY = containerCenterY - nodeCenterY;
 
-                // Получаем текущий зум и размеры
-                const zoom = panZoomInstance.getZoom();
-                const sizes = panZoomInstance.getSizes();
+                // Текущий pan
+                const currentPan = panZoomInstance.getPan();
 
-                // Вычисляем новую позицию pan, чтобы центрировать элемент
-                const newPanX = sizes.width / 2 - transformedPoint.x * zoom;
-                const newPanY = sizes.height / 2 - transformedPoint.y * zoom;
-
-                panZoomInstance.pan({ x: newPanX, y: newPanY });
+                // Применяем pan
+                panZoomInstance.pan({
+                    x: currentPan.x + deltaX,
+                    y: currentPan.y + deltaY
+                });
             }
 
             function nextSearchResult() {
@@ -1167,8 +1167,12 @@
             renderBtn.addEventListener('click', renderDiagram);
 
             // === ОБРАБОТЧИКИ ПОИСКА ===
+            let searchDebounceTimer = null;
             searchInput.addEventListener('input', (e) => {
-                searchInDiagram(e.target.value);
+                clearTimeout(searchDebounceTimer);
+                searchDebounceTimer = setTimeout(() => {
+                    searchInDiagram(e.target.value);
+                }, 150); // Debounce 150ms
             });
 
             searchNextBtn.addEventListener('click', nextSearchResult);
