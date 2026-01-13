@@ -1,0 +1,345 @@
+// === MAIN MODULE ===
+// Перенесено из index.html (строки 956-1000, 1703-2138)
+// ИЗМЕНЕНО: убран loadScreen, добавлен sidebar
+
+import './styles/main.css';
+import './styles/diagram.css';
+import './styles/sidebar.css';
+
+import {
+    renderDiagramFromServer,
+    rerenderDiagram,
+    setupPanZoom,
+    setOnNodeClick,
+    getPanZoomInstance,
+    updateZoomIndicator,
+    zoomIn,
+    zoomOut,
+    fitToScreen,
+    resetZoom,
+    resize,
+    openSearch,
+    closeSearch,
+    searchInDiagram,
+    nextSearchResult,
+    prevSearchResult
+} from './diagram.js';
+
+import {
+    connectWebSocket,
+    setCallbacks
+} from './websocket.js';
+
+import {
+    initSidebar,
+    openSidebar,
+    closeSidebar,
+    updateSaveStatus,
+    notifySaved
+} from './sidebar.js';
+
+// === ГЛОБАЛЬНОЕ СОСТОЯНИЕ ===
+let mermaid = null;
+let mermaidCode = null;
+let nodeMapping = {};
+
+// === DOM ЭЛЕМЕНТЫ ===
+// Перенесено из index.html (строки 959-1001)
+const viewScreen = document.getElementById('viewScreen');
+const diagramContainer = document.getElementById('diagramContainer');
+const toast = document.getElementById('toast');
+const loadingOverlay = document.getElementById('loadingOverlay');
+const connectionStatus = document.getElementById('connectionStatus');
+const zoomIndicator = document.getElementById('zoomIndicator');
+
+// Zoom controls
+const zoomInBtn = document.getElementById('zoomInBtn');
+const zoomOutBtn = document.getElementById('zoomOutBtn');
+const fitBtn = document.getElementById('fitBtn');
+const resetBtn = document.getElementById('resetBtn');
+const fullscreenBtn = document.getElementById('fullscreenBtn');
+const searchBtn = document.getElementById('searchBtn');
+
+// Search panel
+const searchPanel = document.getElementById('searchPanel');
+const searchInput = document.getElementById('searchInput');
+const searchCounter = document.getElementById('searchCounter');
+const searchPrevBtn = document.getElementById('searchPrevBtn');
+const searchNextBtn = document.getElementById('searchNextBtn');
+const searchCloseBtn = document.getElementById('searchCloseBtn');
+
+// Sidebar (НОВОЕ вместо modal)
+const sidebar = document.getElementById('sidebar');
+const sidebarIcon = document.getElementById('sidebarIcon');
+const sidebarTitleText = document.getElementById('sidebarTitleText');
+const sidebarBody = document.getElementById('sidebarBody');
+const sidebarCloseBtn = document.getElementById('sidebarCloseBtn');
+const saveIndicator = document.getElementById('saveIndicator');
+const saveStatus = document.getElementById('saveStatus');
+
+// === УТИЛИТЫ ===
+// Перенесено из index.html (строки 1543-1558)
+function showToast(message, type = 'info') {
+    toast.textContent = message;
+    toast.className = 'toast ' + type;
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 5000);
+}
+
+function showLoading(show) {
+    loadingOverlay.classList.toggle('show', show);
+}
+
+// === ИНИЦИАЛИЗАЦИЯ ===
+(async function init() {
+    console.log('Mermaid Diagram Editor v2: Starting...');
+
+    // Инициализация sidebar
+    initSidebar({
+        sidebar,
+        icon: sidebarIcon,
+        titleText: sidebarTitleText,
+        body: sidebarBody,
+        indicator: saveIndicator,
+        status: saveStatus,
+        closeBtn: sidebarCloseBtn
+    });
+
+    // Callback для клика на узлы диаграммы
+    // ИЗМЕНЕНО: single-click открывает sidebar (было dblclick → modal)
+    setOnNodeClick((mermaidId) => {
+        openSidebar(mermaidId, nodeMapping);
+    });
+
+    // === ЗАГРУЗКА MERMAID ===
+    // Перенесено из index.html (строки 1704-1781)
+    try {
+        console.log('Loading Mermaid...');
+        showLoading(true);
+
+        const mermaidModule = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
+        mermaid = mermaidModule.default;
+        console.log('Mermaid loaded successfully');
+
+        // Попытка загрузить ELK layout
+        try {
+            console.log('Loading ELK layout...');
+            const elkModule = await import('https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk@0.1.4/dist/mermaid-layout-elk.esm.min.mjs');
+            mermaid.registerLayoutLoaders(elkModule.default);
+            console.log('ELK layout loaded successfully');
+        } catch (e) {
+            console.warn('ELK layout not available, using dagre:', e.message);
+        }
+
+        // Инициализация Mermaid
+        // Перенесено из index.html (строки 1722-1774)
+        mermaid.initialize({
+            startOnLoad: false,
+            theme: 'base',
+            securityLevel: 'loose',
+            maxTextSize: 5000000,
+            flowchart: {
+                useMaxWidth: false,
+                htmlLabels: true,
+                curve: 'basis',
+                nodeSpacing: 50,
+                rankSpacing: 80,
+                padding: 20
+            },
+            themeVariables: {
+                // Стиль как в Obsidian
+                fontSize: '16px',
+                fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+
+                // Фон диаграммы
+                background: 'transparent',
+
+                // Прямоугольные узлы (основные)
+                primaryColor: '#d4edfc',
+                primaryBorderColor: '#f89c2b',
+                primaryTextColor: '#1a1a1a',
+
+                // Вторичные узлы
+                secondaryColor: '#ffe6cc',
+                secondaryBorderColor: '#f89c2b',
+                secondaryTextColor: '#1a1a1a',
+
+                // Третичные узлы (ромбы/decision)
+                tertiaryColor: '#cce5ff',
+                tertiaryBorderColor: '#f89c2b',
+                tertiaryTextColor: '#1a1a1a',
+
+                // Линии и стрелки
+                lineColor: '#666666',
+
+                // Текст на линиях
+                edgeLabelBackground: '#e8f4fc',
+
+                // Узлы
+                nodeBorder: '#f89c2b',
+                nodeTextColor: '#1a1a1a',
+
+                // Кластеры/subgraph
+                clusterBkg: 'rgba(255,255,255,0.05)',
+                clusterBorder: '#555555'
+            }
+        });
+        console.log('Mermaid initialized');
+
+    } catch (error) {
+        console.error('Failed to load Mermaid:', error);
+        showToast('Ошибка загрузки Mermaid. Проверьте интернет-соединение.', 'error');
+        showLoading(false);
+        return;
+    }
+
+    // === НАСТРОЙКА WEBSOCKET CALLBACKS ===
+    setCallbacks({
+        onInitial: async (code, mapping) => {
+            console.log('Received initial data from server');
+            mermaidCode = code;
+            nodeMapping = mapping;
+
+            try {
+                await renderDiagramFromServer(mermaid, mermaidCode, diagramContainer, nodeMapping);
+                showLoading(false);
+                showToast('Диаграмма загружена', 'success');
+            } catch (error) {
+                console.error('Render error:', error);
+                showToast('Ошибка рендеринга: ' + error.message, 'error');
+                showLoading(false);
+            }
+        },
+        onUpdate: async (code, mapping, type) => {
+            console.log('Diagram update:', type);
+            mermaidCode = code;
+            nodeMapping = mapping;
+
+            try {
+                await rerenderDiagram(mermaid, mermaidCode, diagramContainer, nodeMapping);
+
+                if (type === 'node_saved' || type === 'algorithm_saved') {
+                    notifySaved();
+                }
+            } catch (error) {
+                console.error('Re-render error:', error);
+            }
+        },
+        onErr: (message) => {
+            showToast(message, 'error');
+            updateSaveStatus('error');
+        }
+    });
+
+    // Подключаемся к WebSocket
+    connectWebSocket(connectionStatus);
+
+    // === EVENT LISTENERS ===
+    // Перенесено из index.html (строки 1972-2099)
+
+    // Zoom controls
+    zoomInBtn.addEventListener('click', () => {
+        zoomIn();
+        updateZoomIndicator(zoomIndicator);
+    });
+
+    zoomOutBtn.addEventListener('click', () => {
+        zoomOut();
+        updateZoomIndicator(zoomIndicator);
+    });
+
+    fitBtn.addEventListener('click', () => {
+        fitToScreen();
+        updateZoomIndicator(zoomIndicator);
+    });
+
+    resetBtn.addEventListener('click', () => {
+        resetZoom();
+        updateZoomIndicator(zoomIndicator);
+    });
+
+    // Fullscreen
+    fullscreenBtn.addEventListener('click', () => {
+        if (!document.fullscreenElement) {
+            viewScreen.requestFullscreen().catch(() => {
+                showToast('Не удалось войти в полноэкранный режим', 'error');
+            });
+        } else {
+            document.exitFullscreen();
+        }
+    });
+
+    document.addEventListener('fullscreenchange', () => {
+        const instance = getPanZoomInstance();
+        if (instance) {
+            setTimeout(() => {
+                resize();
+                fitToScreen();
+                updateZoomIndicator(zoomIndicator);
+            }, 100);
+        }
+    });
+
+    // Search button
+    searchBtn.addEventListener('click', () => {
+        openSearch(searchPanel, searchInput);
+    });
+
+    // Search input
+    let searchDebounceTimer = null;
+    searchInput.addEventListener('input', (e) => {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = setTimeout(() => {
+            searchInDiagram(e.target.value, diagramContainer, searchCounter, searchPrevBtn, searchNextBtn);
+        }, 150);
+    });
+
+    searchNextBtn.addEventListener('click', () => {
+        nextSearchResult(diagramContainer, searchCounter, searchPrevBtn, searchNextBtn);
+    });
+
+    searchPrevBtn.addEventListener('click', () => {
+        prevSearchResult(diagramContainer, searchCounter, searchPrevBtn, searchNextBtn);
+    });
+
+    searchCloseBtn.addEventListener('click', () => {
+        closeSearch(searchPanel, searchInput, searchCounter);
+    });
+
+    searchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (e.shiftKey) {
+                prevSearchResult(diagramContainer, searchCounter, searchPrevBtn, searchNextBtn);
+            } else {
+                nextSearchResult(diagramContainer, searchCounter, searchPrevBtn, searchNextBtn);
+            }
+        } else if (e.key === 'Escape') {
+            closeSearch(searchPanel, searchInput, searchCounter);
+        }
+    });
+
+    // Keyboard shortcuts
+    // Перенесено из index.html (строки 2070-2091)
+    document.addEventListener('keydown', (e) => {
+        // Cmd+F — открыть поиск
+        if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+            e.preventDefault();
+            openSearch(searchPanel, searchInput);
+        }
+
+        // Escape — закрыть поиск (sidebar обрабатывается в sidebar.js)
+        if (e.key === 'Escape' && searchPanel.classList.contains('show')) {
+            closeSearch(searchPanel, searchInput, searchCounter);
+        }
+    });
+
+    // Window resize
+    // Перенесено из index.html (строки 2093-2099)
+    window.addEventListener('resize', () => {
+        resize();
+        updateZoomIndicator(zoomIndicator);
+    });
+
+    console.log('Mermaid Diagram Editor v2: Ready!');
+})();

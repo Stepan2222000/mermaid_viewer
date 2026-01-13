@@ -1,0 +1,19 @@
+# Mermaid Diagram Editor Server Dependencies
+
+# Web framework с поддержкой WebSocket
+fastapi>=0.100.0
+
+# ASGI сервер
+uvicorn>=0.23.0
+
+# WebSocket библиотека (используется FastAPI)
+websockets>=11.0
+
+# YAML парсер с сохранением комментариев и форматирования
+ruamel.yaml>=0.17.0
+
+# File Watcher для отслеживания изменений файла
+watchdog>=3.0.0
+
+# PyYAML для совместимости с generate_flowchart.py
+pyyaml>=6.0

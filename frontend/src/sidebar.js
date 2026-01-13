@@ -1,0 +1,313 @@
+// === SIDEBAR MODULE ===
+// Перенесено из index.html (строки 1299-1541)
+// АДАПТАЦИЯ: modal → sidebar
+
+import { sendSaveNode, sendSaveAlgorithm, isConnected } from './websocket.js';
+
+let currentEditNode = null;
+let saveDebounceTimer = null;
+
+// DOM элементы (устанавливаются через init)
+let sidebarEl = null;
+let sidebarIcon = null;
+let sidebarTitleText = null;
+let sidebarBody = null;
+let saveIndicator = null;
+let saveStatus = null;
+let sidebarCloseBtn = null;
+
+export function initSidebar({
+    sidebar,
+    icon,
+    titleText,
+    body,
+    indicator,
+    status,
+    closeBtn
+}) {
+    sidebarEl = sidebar;
+    sidebarIcon = icon;
+    sidebarTitleText = titleText;
+    sidebarBody = body;
+    saveIndicator = indicator;
+    saveStatus = status;
+    sidebarCloseBtn = closeBtn;
+
+    // Event listeners
+    if (sidebarCloseBtn) {
+        sidebarCloseBtn.addEventListener('click', closeSidebar);
+    }
+
+    // Escape для закрытия sidebar
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && sidebarEl && sidebarEl.classList.contains('open')) {
+            e.preventDefault();
+            closeSidebar();
+        }
+    });
+}
+
+// Перенесено из index.html (строки 1300-1323)
+export function openSidebar(mermaidId, nodeMapping) {
+    const nodeInfo = nodeMapping[mermaidId];
+    if (!nodeInfo) {
+        console.error('Узел не найден в маппинге:', mermaidId);
+        return;
+    }
+
+    currentEditNode = { mermaidId, ...nodeInfo };
+    console.log('Opening sidebar for:', currentEditNode);
+
+    // Настраиваем заголовок
+    if (nodeInfo.type === 'algorithm') {
+        sidebarIcon.textContent = '📋';
+        sidebarTitleText.textContent = `${nodeInfo.algorithm} (Algorithm Overview)`;
+        renderAlgorithmEditor(nodeInfo);
+    } else {
+        sidebarIcon.textContent = '📝';
+        sidebarTitleText.textContent = `${nodeInfo.algorithm} / ${nodeInfo.step}`;
+        renderStepEditor(nodeInfo);
+    }
+
+    updateSaveStatus('idle');
+    sidebarEl.classList.add('open');
+    document.body.classList.add('sidebar-open');
+}
+
+// Перенесено из index.html (строки 1325-1329)
+export function closeSidebar() {
+    if (sidebarEl) {
+        sidebarEl.classList.remove('open');
+    }
+    document.body.classList.remove('sidebar-open');
+    currentEditNode = null;
+    clearTimeout(saveDebounceTimer);
+}
+
+// Перенесено из index.html (строки 1331-1421)
+function renderStepEditor(nodeInfo) {
+    const data = nodeInfo.data || {};
+
+    // ИЗМЕНЕНО: modal-section → sidebar-section
+    sidebarBody.innerHTML = `
+        <!-- ОСНОВНОЕ -->
+        <div class="sidebar-section">
+            <div class="section-header" data-section="main">
+                <span class="section-toggle">▼</span>
+                <span class="section-title">Основное</span>
+            </div>
+            <div class="section-content">
+                <div class="form-group">
+                    <label class="form-label">Title</label>
+                    <input type="text" class="form-input" id="edit-title" value="${escapeHtml(data.title || '')}" placeholder="Название узла">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Description</label>
+                    <textarea class="form-input form-textarea" id="edit-description" placeholder="Описание...">${escapeHtml(data.description || '')}</textarea>
+                </div>
+            </div>
+        </div>
+
+        <!-- МЕТАДАННЫЕ -->
+        <div class="sidebar-section">
+            <div class="section-header collapsed" data-section="meta">
+                <span class="section-toggle">▼</span>
+                <span class="section-title">Метаданные</span>
+            </div>
+            <div class="section-content">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label class="form-label">Task</label>
+                        <input type="text" class="form-input" id="edit-task" value="${escapeHtml(data.task || '')}" placeholder="5.1">
+                        <p class="form-hint">Формат: X.Y</p>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Type</label>
+                        <select class="form-input form-select" id="edit-type">
+                            <option value="start" ${data.type === 'start' ? 'selected' : ''}>start</option>
+                            <option value="process" ${data.type === 'process' ? 'selected' : ''}>process</option>
+                            <option value="decision" ${data.type === 'decision' ? 'selected' : ''}>decision</option>
+                            <option value="error" ${data.type === 'error' ? 'selected' : ''}>error</option>
+                            <option value="exit" ${data.type === 'exit' ? 'selected' : ''}>exit</option>
+                            <option value="warning" ${data.type === 'warning' ? 'selected' : ''}>warning</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Pack</label>
+                    <input type="text" class="form-input" id="edit-pack" value="${escapeHtml(data.pack || '')}" placeholder="pack-name">
+                </div>
+            </div>
+        </div>
+
+        <!-- СВЯЗИ -->
+        <div class="sidebar-section">
+            <div class="section-header collapsed" data-section="flow">
+                <span class="section-toggle">▼</span>
+                <span class="section-title">Связи (flow)</span>
+            </div>
+            <div class="section-content">
+                <div class="form-group">
+                    <label class="form-label">Flow</label>
+                    <textarea class="form-input form-textarea small" id="edit-flow" placeholder="step-name&#10;other-step: &quot;условие&quot;">${escapeHtml((data.flow || []).join('\n'))}</textarea>
+                    <p class="form-hint">Каждая строка = переход. Формат: step-name или step-name: "условие"</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- ТЕХНИЧЕСКОЕ -->
+        <div class="sidebar-section">
+            <div class="section-header collapsed" data-section="tech">
+                <span class="section-toggle">▼</span>
+                <span class="section-title">Техническое</span>
+            </div>
+            <div class="section-content">
+                <div class="form-group">
+                    <label class="form-label">Implementation (impl)</label>
+                    <textarea class="form-input form-textarea small" id="edit-impl" placeholder="Технические детали реализации...">${escapeHtml(data.impl || '')}</textarea>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Documentation (docs)</label>
+                    <textarea class="form-input form-textarea small" id="edit-docs" placeholder="doc-name-1&#10;doc-name-2">${escapeHtml((data.docs || []).join('\n'))}</textarea>
+                    <p class="form-hint">Каждая строка = ссылка на документацию</p>
+                </div>
+            </div>
+        </div>
+    `;
+
+    setupEditorListeners();
+}
+
+// Перенесено из index.html (строки 1423-1442)
+function renderAlgorithmEditor(nodeInfo) {
+    const data = nodeInfo.data || {};
+
+    sidebarBody.innerHTML = `
+        <div class="sidebar-section">
+            <div class="section-content">
+                <div class="form-group">
+                    <label class="form-label">Title</label>
+                    <input type="text" class="form-input" id="edit-title" value="${escapeHtml(data.title || '')}" placeholder="Название алгоритма">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Overview</label>
+                    <textarea class="form-input form-textarea" id="edit-overview" placeholder="Описание алгоритма...">${escapeHtml(data.overview || '')}</textarea>
+                </div>
+            </div>
+        </div>
+    `;
+
+    setupEditorListeners();
+}
+
+// Перенесено из index.html (строки 1444-1461)
+function setupEditorListeners() {
+    // Слушатели для секций (коллапс)
+    sidebarBody.querySelectorAll('.section-header').forEach(header => {
+        header.addEventListener('click', () => {
+            header.classList.toggle('collapsed');
+        });
+    });
+
+    // Слушатели для автосохранения
+    sidebarBody.querySelectorAll('input, textarea, select').forEach(input => {
+        input.addEventListener('input', () => {
+            scheduleAutoSave();
+        });
+        input.addEventListener('change', () => {
+            scheduleAutoSave();
+        });
+    });
+}
+
+// Перенесено из index.html (строки 1463-1469)
+function scheduleAutoSave() {
+    updateSaveStatus('saving');
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = setTimeout(() => {
+        saveCurrentNode();
+    }, 500);
+}
+
+// Перенесено из index.html (строки 1471-1514)
+function saveCurrentNode() {
+    if (!currentEditNode || !isConnected()) {
+        updateSaveStatus('error');
+        return;
+    }
+
+    const isAlgorithm = currentEditNode.type === 'algorithm';
+
+    if (isAlgorithm) {
+        const data = {
+            title: document.getElementById('edit-title')?.value || '',
+            overview: document.getElementById('edit-overview')?.value || ''
+        };
+
+        const success = sendSaveAlgorithm(currentEditNode.algorithm, data);
+        if (!success) {
+            updateSaveStatus('error');
+        }
+    } else {
+        const flowText = document.getElementById('edit-flow')?.value || '';
+        const docsText = document.getElementById('edit-docs')?.value || '';
+
+        const data = {
+            title: document.getElementById('edit-title')?.value || '',
+            description: document.getElementById('edit-description')?.value || '',
+            task: document.getElementById('edit-task')?.value || '',
+            pack: document.getElementById('edit-pack')?.value || '',
+            type: document.getElementById('edit-type')?.value || 'process',
+            impl: document.getElementById('edit-impl')?.value || '',
+            docs: docsText.split('\n').map(s => s.trim()).filter(s => s),
+            flow: flowText.split('\n').map(s => s.trim()).filter(s => s)
+        };
+
+        const success = sendSaveNode(currentEditNode.algorithm, currentEditNode.step, data);
+        if (!success) {
+            updateSaveStatus('error');
+        }
+    }
+
+    console.log('Save request sent');
+}
+
+// Перенесено из index.html (строки 1516-1535)
+export function updateSaveStatus(status) {
+    if (!saveIndicator || !saveStatus) return;
+
+    saveIndicator.className = 'save-indicator';
+
+    switch (status) {
+        case 'saving':
+            saveIndicator.classList.add('saving');
+            saveStatus.textContent = 'Сохранение...';
+            break;
+        case 'saved':
+            saveIndicator.classList.add('saved');
+            saveStatus.textContent = 'Сохранено ✓';
+            break;
+        case 'error':
+            saveIndicator.classList.add('error');
+            saveStatus.textContent = 'Ошибка!';
+            break;
+        default:
+            saveStatus.textContent = '—';
+    }
+}
+
+// Перенесено из index.html (строки 1537-1541)
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+// Экспорт для внешнего обновления статуса после WebSocket ответа
+export function notifySaved() {
+    updateSaveStatus('saved');
+}
+
+export function getCurrentEditNode() {
+    return currentEditNode;
+}
