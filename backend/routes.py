@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -17,19 +18,31 @@ from fastapi.responses import FileResponse, JSONResponse
 def setup_routes(app, SCRIPT_DIR: Path):
     """Настроить HTTP маршруты"""
 
+    # Путь к собранному frontend
+    dist_path = SCRIPT_DIR.parent / "frontend" / "dist"
+    assets_path = dist_path / "assets"
+
+    # Монтируем статические файлы (работает в любом режиме)
+    if assets_path.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_path)), name="assets")
+
     @app.get("/")
     async def get_index():
         """В dev режиме перенаправляем на Vite, в prod отдаём статику"""
         import config
 
         if config.dev_mode:
-            # В dev режиме фронтенд обслуживается Vite
+            # В dev режиме: если есть собранный фронтенд — отдаём его
+            # Это позволяет тестировать без Vite
+            if dist_path.exists() and (dist_path / "index.html").exists():
+                return FileResponse(dist_path / "index.html")
+            # Иначе — сообщение для использования Vite
             return JSONResponse({
                 'message': 'Backend API server. Frontend is served by Vite at http://localhost:5173'
             })
         else:
             # Production: отдаём собранный фронтенд
-            index_path = SCRIPT_DIR.parent / "frontend" / "dist" / "index.html"
+            index_path = dist_path / "index.html"
             if not index_path.exists():
                 raise HTTPException(status_code=404, detail="Frontend not built. Run 'npm run build' in frontend/")
             return FileResponse(index_path)

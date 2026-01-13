@@ -18,6 +18,7 @@ import {
     fitToScreen,
     resetZoom,
     resize,
+    centerOnNode,  // ИСПРАВЛЕНИЕ BUG-2
     openSearch,
     closeSearch,
     searchInDiagram,
@@ -35,13 +36,18 @@ import {
     openSidebar,
     closeSidebar,
     updateSaveStatus,
-    notifySaved
+    notifySaved,
+    getCurrentEditNode  // ИСПРАВЛЕНИЕ BUG-2
 } from './sidebar.js';
 
 // === ГЛОБАЛЬНОЕ СОСТОЯНИЕ ===
 let mermaid = null;
 let mermaidCode = null;
 let nodeMapping = {};
+
+// ИСПРАВЛЕНИЕ BUG-2: Debounce для file_changed после node_saved
+let lastSaveTime = 0;
+const FILE_CHANGED_DEBOUNCE_MS = 2000; // игнорировать file_changed 2 сек после save
 
 // === DOM ЭЛЕМЕНТЫ ===
 // Перенесено из index.html (строки 959-1001)
@@ -212,11 +218,38 @@ function showLoading(show) {
         },
         onUpdate: async (code, mapping, type) => {
             console.log('Diagram update:', type);
+
+            // ИСПРАВЛЕНИЕ BUG-2: Игнорировать file_changed если недавно было save
+            // File Watcher отправляет file_changed сразу после node_saved,
+            // что вызывает второй rerender и сбрасывает позицию
+            if (type === 'file_changed') {
+                const timeSinceLastSave = Date.now() - lastSaveTime;
+                if (timeSinceLastSave < FILE_CHANGED_DEBOUNCE_MS) {
+                    console.log('BUG-2: Ignoring file_changed (debounce), ms since save:', timeSinceLastSave);
+                    // Обновляем данные, но НЕ перерисовываем
+                    mermaidCode = code;
+                    nodeMapping = mapping;
+                    return;
+                }
+            }
+
             mermaidCode = code;
             nodeMapping = mapping;
 
+            // ИСПРАВЛЕНИЕ BUG-2: Установить lastSaveTime СРАЗУ при получении node_saved
+            // ДО вызова rerenderDiagram, чтобы file_changed был проигнорирован
+            if (type === 'node_saved' || type === 'algorithm_saved') {
+                lastSaveTime = Date.now();
+                console.log('BUG-2: Set lastSaveTime BEFORE rerender:', lastSaveTime);
+            }
+
+            // ИСПРАВЛЕНИЕ BUG-2: Передаём focusNodeId в rerenderDiagram
+            // для сохранения позиции редактируемого узла на экране
+            const editNode = getCurrentEditNode();
+            const focusNodeId = editNode ? editNode.mermaidId : null;
+
             try {
-                await rerenderDiagram(mermaid, mermaidCode, diagramContainer, nodeMapping);
+                await rerenderDiagram(mermaid, mermaidCode, diagramContainer, nodeMapping, focusNodeId);
 
                 if (type === 'node_saved' || type === 'algorithm_saved') {
                     notifySaved();

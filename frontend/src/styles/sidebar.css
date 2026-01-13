@@ -252,3 +252,63 @@ body.sidebar-open #diagramContainer {
 .sidebar.open {
     animation: sidebarSlideIn 0.2s ease;
 }
+
+/* === UI-1: Title наверху === */
+.title-top {
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 0;
+}
+
+/* === UI-2: ТАБЫ === */
+.tabs-container {
+    padding: 0 1.25rem 1rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.tabs-header {
+    display: flex;
+    gap: 0;
+    margin-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.tab-btn {
+    flex: 1;
+    padding: 0.625rem 0.5rem;
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.tab-btn:hover {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+
+.tab-btn.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+}
+
+.tab-content {
+    position: relative;
+}
+
+/* UI-1: Большой textarea для Description/Impl/Docs */
+.tab-textarea {
+    min-height: 200px;
+    resize: vertical;
+    line-height: 1.6;
+}
+
+.tab-hint {
+    margin-top: 0.5rem;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}

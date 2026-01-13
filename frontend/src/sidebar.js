@@ -6,6 +6,7 @@ import { sendSaveNode, sendSaveAlgorithm, isConnected } from './websocket.js';
 
 let currentEditNode = null;
 let saveDebounceTimer = null;
+let currentTab = 'description'; // UI-2: Текущий активный таб (description | impl | docs)
 
 // DOM элементы (устанавливаются через init)
 let sidebarEl = null;
@@ -84,29 +85,37 @@ export function closeSidebar() {
     clearTimeout(saveDebounceTimer);
 }
 
-// Перенесено из index.html (строки 1331-1421)
+// UI-1+2: Переделанный layout с табами
 function renderStepEditor(nodeInfo) {
     const data = nodeInfo.data || {};
+    currentTab = 'description'; // Сброс на description при открытии
 
-    // ИЗМЕНЕНО: modal-section → sidebar-section
+    // UI-1: Title сразу наверху, без секции
+    // UI-2: Табы [Desc] [Impl] [Docs] для главного textarea
     sidebarBody.innerHTML = `
-        <!-- ОСНОВНОЕ -->
-        <div class="sidebar-section">
-            <div class="section-header" data-section="main">
-                <span class="section-toggle">▼</span>
-                <span class="section-title">Основное</span>
+        <!-- TITLE — сразу видно -->
+        <div class="form-group title-top">
+            <label class="form-label">Title</label>
+            <input type="text" class="form-input" id="edit-title" value="${escapeHtml(data.title || '')}" placeholder="Название узла">
+        </div>
+
+        <!-- UI-2: ТАБЫ -->
+        <div class="tabs-container">
+            <div class="tabs-header">
+                <button class="tab-btn active" data-tab="description">Description</button>
+                <button class="tab-btn" data-tab="impl">Impl</button>
+                <button class="tab-btn" data-tab="docs">Docs</button>
             </div>
-            <div class="section-content">
-                <div class="form-group">
-                    <label class="form-label">Title</label>
-                    <input type="text" class="form-input" id="edit-title" value="${escapeHtml(data.title || '')}" placeholder="Название узла">
-                </div>
-                <div class="form-group">
-                    <label class="form-label">Description</label>
-                    <textarea class="form-input form-textarea" id="edit-description" placeholder="Описание...">${escapeHtml(data.description || '')}</textarea>
-                </div>
+            <div class="tab-content">
+                <textarea class="form-input form-textarea tab-textarea" id="edit-tab-content" placeholder="Описание...">${escapeHtml(data.description || '')}</textarea>
+                <p class="form-hint tab-hint" id="tab-hint">Подробное описание шага</p>
             </div>
         </div>
+
+        <!-- Скрытые поля для хранения данных всех табов -->
+        <input type="hidden" id="edit-description-data" value="${escapeHtml(data.description || '')}">
+        <input type="hidden" id="edit-impl-data" value="${escapeHtml(data.impl || '')}">
+        <input type="hidden" id="edit-docs-data" value="${escapeHtml((data.docs || []).join('\n'))}">
 
         <!-- МЕТАДАННЫЕ -->
         <div class="sidebar-section">
@@ -154,28 +163,10 @@ function renderStepEditor(nodeInfo) {
                 </div>
             </div>
         </div>
-
-        <!-- ТЕХНИЧЕСКОЕ -->
-        <div class="sidebar-section">
-            <div class="section-header collapsed" data-section="tech">
-                <span class="section-toggle">▼</span>
-                <span class="section-title">Техническое</span>
-            </div>
-            <div class="section-content">
-                <div class="form-group">
-                    <label class="form-label">Implementation (impl)</label>
-                    <textarea class="form-input form-textarea small" id="edit-impl" placeholder="Технические детали реализации...">${escapeHtml(data.impl || '')}</textarea>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">Documentation (docs)</label>
-                    <textarea class="form-input form-textarea small" id="edit-docs" placeholder="doc-name-1&#10;doc-name-2">${escapeHtml((data.docs || []).join('\n'))}</textarea>
-                    <p class="form-hint">Каждая строка = ссылка на документацию</p>
-                </div>
-            </div>
-        </div>
     `;
 
     setupEditorListeners();
+    setupTabListeners();
 }
 
 // Перенесено из index.html (строки 1423-1442)
@@ -209,8 +200,8 @@ function setupEditorListeners() {
         });
     });
 
-    // Слушатели для автосохранения
-    sidebarBody.querySelectorAll('input, textarea, select').forEach(input => {
+    // Слушатели для автосохранения (исключаем скрытые поля)
+    sidebarBody.querySelectorAll('input:not([type="hidden"]), textarea, select').forEach(input => {
         input.addEventListener('input', () => {
             scheduleAutoSave();
         });
@@ -218,6 +209,59 @@ function setupEditorListeners() {
             scheduleAutoSave();
         });
     });
+}
+
+// UI-2: Логика переключения табов
+function setupTabListeners() {
+    const tabBtns = sidebarBody.querySelectorAll('.tab-btn');
+    const textarea = document.getElementById('edit-tab-content');
+    const hint = document.getElementById('tab-hint');
+
+    const tabConfig = {
+        description: { placeholder: 'Описание...', hint: 'Подробное описание шага' },
+        impl: { placeholder: 'Технические детали реализации...', hint: 'Код, алгоритмы, технические заметки' },
+        docs: { placeholder: 'doc-name-1\ndoc-name-2', hint: 'Каждая строка = ссылка на документацию' }
+    };
+
+    tabBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+            const newTab = btn.dataset.tab;
+            if (newTab === currentTab) return;
+
+            // Сохраняем текущий текст в скрытое поле
+            const currentHidden = document.getElementById(`edit-${currentTab}-data`);
+            if (currentHidden && textarea) {
+                currentHidden.value = textarea.value;
+            }
+
+            // Обновляем активную кнопку
+            tabBtns.forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+
+            // Загружаем данные нового таба
+            const newHidden = document.getElementById(`edit-${newTab}-data`);
+            if (textarea && newHidden) {
+                textarea.value = newHidden.value;
+                textarea.placeholder = tabConfig[newTab].placeholder;
+            }
+            if (hint) {
+                hint.textContent = tabConfig[newTab].hint;
+            }
+
+            currentTab = newTab;
+            scheduleAutoSave(); // Сохраняем при переключении
+        });
+    });
+
+    // При вводе в textarea — синхронизируем со скрытым полем
+    if (textarea) {
+        textarea.addEventListener('input', () => {
+            const hidden = document.getElementById(`edit-${currentTab}-data`);
+            if (hidden) {
+                hidden.value = textarea.value;
+            }
+        });
+    }
 }
 
 // Перенесено из index.html (строки 1463-1469)
@@ -250,15 +294,16 @@ function saveCurrentNode() {
         }
     } else {
         const flowText = document.getElementById('edit-flow')?.value || '';
-        const docsText = document.getElementById('edit-docs')?.value || '';
+        // UI-2: Берём данные из скрытых полей (для табов)
+        const docsText = document.getElementById('edit-docs-data')?.value || '';
 
         const data = {
             title: document.getElementById('edit-title')?.value || '',
-            description: document.getElementById('edit-description')?.value || '',
+            description: document.getElementById('edit-description-data')?.value || '',
             task: document.getElementById('edit-task')?.value || '',
             pack: document.getElementById('edit-pack')?.value || '',
             type: document.getElementById('edit-type')?.value || 'process',
-            impl: document.getElementById('edit-impl')?.value || '',
+            impl: document.getElementById('edit-impl-data')?.value || '',
             docs: docsText.split('\n').map(s => s.trim()).filter(s => s),
             flow: flowText.split('\n').map(s => s.trim()).filter(s => s)
         };

@@ -13,11 +13,27 @@
 """
 
 import asyncio
+import socket
 import sys
 import webbrowser
 from pathlib import Path
 
 import uvicorn
+
+
+def find_free_port(start_port: int, max_attempts: int = 100) -> int:
+    """
+    Найти свободный порт, начиная с start_port.
+    Если start_port занят, пробует следующие порты.
+    """
+    for port in range(start_port, start_port + max_attempts):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(('127.0.0.1', port))
+                return port
+        except OSError:
+            continue
+    raise RuntimeError(f"Не удалось найти свободный порт в диапазоне {start_port}-{start_port + max_attempts}")
 from fastapi.middleware.cors import CORSMiddleware
 
 # File Watcher
@@ -83,8 +99,12 @@ def main():
     config.file_observer.start()
     print(f"File Watcher запущен для {config.yaml_path.parent}")
 
-    # Запускаем сервер
-    url = f"http://{args.host}:{args.port}"
+    # Запускаем сервер — находим свободный порт
+    actual_port = find_free_port(args.port)
+    if actual_port != args.port:
+        print(f"⚠️  Порт {args.port} занят, использую порт {actual_port}")
+
+    url = f"http://{args.host}:{actual_port}"
     print(f"API сервер запущен на {url}")
 
     if config.dev_mode:
@@ -99,7 +119,7 @@ def main():
         uvicorn_config = uvicorn.Config(
             app,
             host=args.host,
-            port=args.port,
+            port=actual_port,
             loop="asyncio",
             log_level="info"
         )

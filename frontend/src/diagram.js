@@ -63,15 +63,21 @@ export async function renderDiagramFromServer(mermaid, mermaidCode, diagramConta
 }
 
 // Перенесено из index.html (строки 1175-1211)
-export async function rerenderDiagram(mermaid, mermaidCode, diagramContainer, nodeMapping) {
+// ИСПРАВЛЕНИЕ BUG-2: Сохраняем pan/zoom и восстанавливаем, пропуская fit/center
+export async function rerenderDiagram(mermaid, mermaidCode, diagramContainer, nodeMapping, focusNodeId = null) {
     if (!mermaid || !mermaidCode) return;
 
-    // Сохраняем текущий зум и позицию
-    let savedZoom = 1;
-    let savedPan = { x: 0, y: 0 };
-    if (panZoomInstance) {
-        savedZoom = panZoomInstance.getZoom();
+    // ИСПРАВЛЕНИЕ BUG-2: Сохраняем АБСОЛЮТНЫЕ pan/zoom ДО rerender
+    let savedPan = null;
+    let savedZoom = null;
+
+    if (focusNodeId && panZoomInstance) {
         savedPan = panZoomInstance.getPan();
+        savedZoom = panZoomInstance.getZoom();
+        console.log('BUG-2: Saved pan:', savedPan, 'zoom:', savedZoom);
+    }
+
+    if (panZoomInstance) {
         panZoomInstance.destroy();
         panZoomInstance = null;
     }
@@ -84,16 +90,20 @@ export async function rerenderDiagram(mermaid, mermaidCode, diagramContainer, no
         diagramContainer.innerHTML = svg;
 
         await new Promise(resolve => setTimeout(resolve, 50));
-        setupPanZoom(diagramContainer);
 
-        // Восстанавливаем зум и позицию
-        if (panZoomInstance) {
+        // ИСПРАВЛЕНИЕ BUG-2: Если есть сохранённая позиция — пропускаем fit/center
+        const shouldSkipFit = (savedPan !== null && savedZoom !== null);
+        setupPanZoom(diagramContainer, null, shouldSkipFit);
+
+        // ИСПРАВЛЕНИЕ BUG-2: Восстанавливаем pan/zoom напрямую
+        if (shouldSkipFit && panZoomInstance) {
             panZoomInstance.zoom(savedZoom);
             panZoomInstance.pan(savedPan);
+            console.log('BUG-2: Restored pan/zoom directly');
         }
 
         setupNodeClickHandlers(diagramContainer, nodeMapping);
-        console.log('Diagram re-rendered with preserved position');
+        console.log('Diagram re-rendered', focusNodeId ? 'with focus on ' + focusNodeId : '');
 
     } catch (error) {
         console.error('Re-render error:', error);
@@ -102,7 +112,8 @@ export async function rerenderDiagram(mermaid, mermaidCode, diagramContainer, no
 
 // Перенесено из index.html (строки 1213-1266)
 // ИСПРАВЛЕНО: упрощена логика инициализации, добавлен автоматический fit
-export function setupPanZoom(diagramContainer, zoomIndicatorEl = null) {
+// ИСПРАВЛЕНИЕ BUG-2: добавлен параметр skipInitialFit для сохранения позиции при перерендере
+export function setupPanZoom(diagramContainer, zoomIndicatorEl = null, skipInitialFit = false) {
     const svgElement = diagramContainer.querySelector('svg');
     if (!svgElement) return;
 
@@ -124,6 +135,9 @@ export function setupPanZoom(diagramContainer, zoomIndicatorEl = null) {
     });
 
     // Custom wheel handler (перенесено из строк 1234-1248)
+    // UI-3: Коэффициент для замедления pan (0.5 = в 2 раза медленнее)
+    const SCROLL_SENSITIVITY = 0.5;
+
     svgElement.addEventListener('wheel', (e) => {
         e.preventDefault();
         if (e.ctrlKey || e.metaKey) {
@@ -132,33 +146,38 @@ export function setupPanZoom(diagramContainer, zoomIndicatorEl = null) {
         } else {
             const pan = panZoomInstance.getPan();
             panZoomInstance.pan({
-                x: pan.x - e.deltaX,
-                y: pan.y - e.deltaY
+                x: pan.x - e.deltaX * SCROLL_SENSITIVITY,
+                y: pan.y - e.deltaY * SCROLL_SENSITIVITY
             });
         }
         updateZoomIndicator(zoomIndicatorEl);
     }, { passive: false });
 
     // ИСПРАВЛЕНО: Простой fit + center для начального отображения
-    // Вместо сложной логики "умного зума" - просто вписываем диаграмму
-    panZoomInstance.fit();
-    panZoomInstance.center();
-
-    // Для очень больших диаграмм немного увеличиваем масштаб
-    // чтобы узлы были видны
-    const sizes = panZoomInstance.getSizes();
-    const realZoom = sizes.realZoom;
-    const MIN_VISIBLE_ZOOM = 0.05;  // Минимальный зум чтобы было хоть что-то видно
-
-    if (realZoom < MIN_VISIBLE_ZOOM) {
-        // Увеличиваем до минимального видимого уровня
-        const targetZoom = MIN_VISIBLE_ZOOM / realZoom;
-        panZoomInstance.zoom(targetZoom);
+    // ИСПРАВЛЕНИЕ BUG-2: пропускаем fit/center при перерендере для сохранения позиции
+    if (!skipInitialFit) {
+        // Вместо сложной логики "умного зума" - просто вписываем диаграмму
+        panZoomInstance.fit();
         panZoomInstance.center();
+
+        // Для очень больших диаграмм немного увеличиваем масштаб
+        // чтобы узлы были видны
+        const sizes = panZoomInstance.getSizes();
+        const realZoom = sizes.realZoom;
+        const MIN_VISIBLE_ZOOM = 0.05;  // Минимальный зум чтобы было хоть что-то видно
+
+        if (realZoom < MIN_VISIBLE_ZOOM) {
+            // Увеличиваем до минимального видимого уровня
+            const targetZoom = MIN_VISIBLE_ZOOM / realZoom;
+            panZoomInstance.zoom(targetZoom);
+            panZoomInstance.center();
+        }
+        console.log('Pan-zoom initialized with fit, realZoom:', realZoom);
+    } else {
+        console.log('Pan-zoom initialized, skipped fit (preserving position)');
     }
 
     updateZoomIndicator(zoomIndicatorEl);
-    console.log('Pan-zoom initialized, realZoom:', realZoom);
 }
 
 // === ОБРАБОТЧИКИ КЛИКОВ НА УЗЛАХ ===
@@ -232,6 +251,57 @@ export function resize() {
     if (panZoomInstance) {
         panZoomInstance.resize();
     }
+}
+
+// ИСПРАВЛЕНИЕ BUG-2: Центрирование на конкретном узле по mermaidId
+export function centerOnNode(mermaidId, diagramContainer) {
+    if (!panZoomInstance || !mermaidId || !diagramContainer) return false;
+
+    const svgElement = diagramContainer.querySelector('svg');
+    if (!svgElement) return false;
+
+    // Находим узел по mermaidId
+    const nodes = svgElement.querySelectorAll('g.node');
+    let targetNode = null;
+
+    for (const node of nodes) {
+        const fullId = node.id || '';
+        const nodeId = fullId.replace(/^flowchart-/, '').replace(/-\d+$/, '');
+        if (nodeId === mermaidId) {
+            targetNode = node;
+            break;
+        }
+    }
+
+    if (!targetNode) return false;
+
+    // Получаем позицию узла и контейнера
+    const nodeRect = targetNode.getBoundingClientRect();
+    const containerRect = diagramContainer.getBoundingClientRect();
+
+    // Центр узла на экране
+    const nodeCenterX = nodeRect.left + nodeRect.width / 2;
+    const nodeCenterY = nodeRect.top + nodeRect.height / 2;
+
+    // Центр контейнера на экране
+    const containerCenterX = containerRect.left + containerRect.width / 2;
+    const containerCenterY = containerRect.top + containerRect.height / 2;
+
+    // Разница - насколько нужно сдвинуть pan
+    const deltaX = containerCenterX - nodeCenterX;
+    const deltaY = containerCenterY - nodeCenterY;
+
+    // Текущий pan
+    const currentPan = panZoomInstance.getPan();
+
+    // Применяем pan
+    panZoomInstance.pan({
+        x: currentPan.x + deltaX,
+        y: currentPan.y + deltaY
+    });
+
+    console.log('Centered on node:', mermaidId);
+    return true;
 }
 
 // === ФУНКЦИИ ПОИСКА ===

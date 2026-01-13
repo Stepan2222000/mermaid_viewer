@@ -1940,7 +1940,7 @@ algorithms:
         impl_status: full
         verified: true
         description: |
-          Отправка данных в SiliconFlow API для классификации.
+          Отправка данных в SiliconFlow API для классификации. DEBUG-TEST
           Техническая спецификация: см. docs (siliconflow-api, siliconflow-params).
 
           Конфигурация retry:
@@ -1968,9 +1968,8 @@ algorithms:
         - siliconflow-params
         - siliconflow-errors
         flow:
-        - parse-model-response: "ответ получен"
-        - exit-model-error: "ошибка API или таймаут"
-
+        - parse-model-response: ответ получен
+        - exit-model-error: ошибка API или таймаут
       parse-model-response:
         task: "2.10"
         pack: "pack-agent1-classify"
@@ -1979,39 +1978,16 @@ algorithms:
         file: src/stages/agent1/parser.py
         impl_status: full
         verified: true
-        description: |
+        description: |-
           Парсинг и валидация JSON ответа от модели.
 
-          Валидация Pydantic:
-          - extra="forbid" — лишние поля = WARNING (не ошибка)
-          - Все обязательные поля проверяются
-          - Типы данных проверяются
-          - avito_item_id должен существовать во входных данных
-          - Все duplicate_of валидировать перед применением
-          - Raw response сохраняется ВСЕГДА для анализа
-
-          Частичный ответ (не все объявления обработаны):
-          1. Логировать WARNING
-          2. Необработанные — статус "не обработано"
-          3. Продолжать с тем что есть (не REJECT)
-          4. Финальная проверка в count-unique-originals (2.16)
-
-          Пустой ответ модели:
-          - Пустой массив listings = ОШИБКА модели (не валидный ответ)
-          - Модель ОБЯЗАНА вернуть ВСЕ листинги со статусами
-          - Пустой ответ → REJECT артикула
-
-          Обработка ошибок:
-          - Невалидный JSON — REJECT (причина: ошибка модели)
-          - Пустой listings — REJECT (причина: пустой ответ)
-          - Сырой ответ ВСЕГДА сохраняется
+          Валидация Pydantic: TEST-BUG2-CHECK
         docs:
         - agent1-json-schema
         flow:
-        - classify-listings: "JSON валиден, есть listings"
-        - exit-empty-response: "пустой массив listings"
-        - exit-model-error: "невалидный JSON"
-
+        - classify-listings: JSON валиден, есть listings
+        - exit-empty-response: пустой массив listings
+        - exit-model-error: невалидный JSON
       exit-empty-response:
         task: "2.10"
         pack: "pack-agent1-classify"
@@ -2062,35 +2038,10 @@ algorithms:
         file: src/stages/agent1/processor.py
         impl_status: full
         verified: true
-        description: |
-          Маппинг результатов классификации из JSON ответа модели.
-
-          Логика работы модели (порядок в промпте):
-          1. Сначала находит дубликаты (визуально похожие)
-          2. Из группы дубликатов анализирует ТОЛЬКО самое дешёвое
-          3. Остальные дубликаты = ИГНОРИРУЮТСЯ (не анализируются)
-          4. Для проанализированных: is_original, is_new, reason
-
-          Для каждого объявления извлекаем:
-          - is_original: оригинал/подделка
-          - is_new: новое/б/у
-          - reason: обоснование модели
-          - duplicate_of: ID оригинала (если дубликат)
-
-          Обработка результатов:
-          - Сохраняем статус каждого объявления
-          - Агрегируем статистику: сколько оригиналов, сколько подделок
-          - Логируем причины отклонения для аудита
-
-          Все подделки:
-          - Продолжать до count-unique-originals (2.16)
-          - Там сработает REJECT за "original_count < 5" (если original_count = 0)
-          - Единая логика проверки порога в одном месте
-
-          Критерии классификации: см. agent1-reasoning/classification-criteria
+        description: |-
+          TEST-CENTERING-FINAL-CHECK DEBOUNCE-TEST
         flow:
         - detect-visual-duplicates
-
       detect-visual-duplicates:
         task: "2.13"
         pack: "pack-agent1-dedupe"
@@ -2099,40 +2050,10 @@ algorithms:
         file: src/stages/agent1/processor.py
         impl_status: full
         verified: true
-        description: |
-          Объединение результатов дедупликации из всех источников.
-
-          3 уровня объединяются здесь:
-          1. Хеш (из 2.3) — уже вычислен, передан в dedup_map
-          2. Визуальные (ML) — из ответа модели (duplicate_of)
-          4. Текстовые — из ответа модели (похожие описания)
-
-          ПРИМЕЧАНИЕ: Уровень 3 (по продавцу) теперь выполняется
-          ДО модели в deduplicate-by-seller (2.31) для экономии токенов.
-
-          Алгоритм обработки:
-          1. Получаем связи хеш-дубликатов из deduplicate-by-hash (2.3)
-          2. Строим граф дубликатов из ответа модели (уровни 2, 4)
-          3. Используем Union-Find для объединения групп
-          4. Из каждой группы выбираем "оригинал" (минимальная цена)
-          5. Помечаем остальные как дубликаты
-
-          Валидация duplicate_of:
-          - Проверять ВСЕ duplicate_of на существование
-          - Галлюцинация модели (несуществующий ID) → WARNING + игнорировать
-          - Объявление считается НЕ дубликатом если duplicate_of невалиден
-
-          Все дубликаты:
-          - Если все оригиналы = дубликаты одного → валидный кейс
-          - Мало уникальных предложений на рынке — это реальная ситуация
-          - REJECT в count-unique-originals (2.16) за "original_count < 5"
-
-          Результат: список уникальных объявлений для подсчёта.
-
-          Критерии дедупликации: см. agent1-reasoning/visual-dedup-criteria
+        description: |-
+          Объединение результатов дедупликации TEST-CENTERING
         flow:
         - count-unique-originals
-
       select-reference-photos:
         task: "2.14"
         pack: "pack-agent1-dedupe"
@@ -2142,7 +2063,7 @@ algorithms:
         impl_status: full
         verified: true
         description: |
-          Извлечение и сохранение эталонных фото из ответа модели.
+          Извлечение и сохранение эталонных фото из ответа мод DEBOUNCE-TEST-OK TEST-BUG2-FIXели.
 
           ВАЖНО: Вызывается ТОЛЬКО если достаточно оригиналов!
           - Проверка insufficient_originals выполнена в count-unique-originals (2.16)
@@ -2188,7 +2109,6 @@ algorithms:
           Критерии выбора: см. agent1-reasoning/reference-photo-criteria
         flow:
         - save-results
-
       calculate-min-price:
         task: "2.15"
         pack: "pack-agent1-dedupe"
@@ -2197,25 +2117,10 @@ algorithms:
         file: src/stages/agent1/processor.py
         impl_status: full
         verified: true
-        description: |
-          Вычисление минимальной цены Avito из всех оригиналов.
-
-          Источник: ВСЕ оригиналы (включая дубликаты с разными ценами).
-
-          Логика:
-          - Берём минимальную цену из всех оригинальных объявлений
-          - Если у дубликатов разные цены — берём минимальную
-          - Аномально низкая цена = признак не оригинала (отфильтровано)
-
-          Конфигурация:
-          - price_strategy: "min" (по умолчанию)
-          - При "median" — берём медиану
-
-          Результат: минимальная цена Avito (в рублях).
-          Конвертация RUB — USD происходит ПОСЛЕ.
+        description: |-
+          Вычисление минимальной цены Avito из всех оригиналов. Т SIMPLE-CENTEREST-BUG2-FIX TEST456
         flow:
         - select-reference-photos
-
       count-unique-originals:
         task: "2.16"
         pack: "pack-agent1-dedupe"
@@ -2251,43 +2156,13 @@ algorithms:
         file: src/stages/agent1/storage.py
         impl_status: full
         verified: true
-        description: |
-          Сохранение результатов в БД.
-
-          Сырой ответ модели:
-          - Сохранять в JSONB поле в таблице результатов артикула
-          - Для отладки и аудита (экономит JOIN)
-
-          Конвертация RUB → USD:
-          - Использовать существующий модуль src/stages/currency.py
-          - Кэширование уже реализовано — не дублировать логику
-          - ПЕРВОЕ использование курса валют за пакет
-
-          Сохраняется статус артикула:
-          - smart_article, avito_count, processed_count
-          - original_count, duplicate_groups
-          - Статус: OK / недостаточно / нет оригиналов / ошибка
-          - Минимальная цена в рублях и USD
-          - Детали по объявлениям (JSON)
-          - incomplete_response: частичный ответ или нет
-          - raw_response: сырой ответ модели (JSONB)
-
-          REJECT — тоже результат:
-          - Сохранять ВСЁ (статус="rejected", но данные полные)
-          - Нужна аналитика: почему REJECT, сколько оригиналов, сколько подделок
-
-          Ошибка БД:
-          - Retry 3 раза с exponential backoff
-          - Если всё равно ошибка → REJECT "db_error"
-          - Данные сохраняются в логах (in-memory) для отладки
-
-          Эталонные фото: удаляем старые, сохраняем новые (REPLACE).
+        description: |-
+          Сохранение результатов в БД. POSITION-TEST-V2 Сырой ответ модели: - Сохранять в JSONB поле в таблице BUG2-FIXED-TEST
         docs:
         - exchange-api
         flow:
-        - exit-success: "сохранено успешно"
-        - exit-db-error: "ошибка БД после retry"
-
+        - exit-success: сохранено успешно
+        - exit-db-error: ошибка БД после retry
       exit-db-error:
         task: "2.17"
         pack: "pack-agent1-save"
@@ -2369,7 +2244,9 @@ algorithms:
         description: |
           Инструкции для модели: как определить оригинал или подделку.
 
-          Список валидных OEM брендов:
+          Список валидных OE
+
+          [FINAL-TEST-OK]M брендов:
           - Берётся из конфига OEM_BRANDS (config.py)
           - Передаётся в промпт динамически (отсортированный)
           - ~150 брендов: автоконцерны + OEM производители запчастей
@@ -2394,7 +2271,6 @@ algorithms:
         - oem-brands-list
         flow:
         - visual-dedup-criteria
-
       visual-dedup-criteria:
         task: "2.6"
         pack: "pack-agent1-prompt"
@@ -2403,29 +2279,10 @@ algorithms:
         file: src/stages/agent1/prompt.py
         impl_status: full
         verified: true
-        description: |
-          Инструкции для модели: как определить дубликаты визуально.
-
-          Уровень 2 — Визуальное сходство:
-          - Похожие фото (но не идентичные по хешу)
-          - Один и тот же товар с разных ракурсов
-          - Один продавец выложил несколько раз
-
-          Уровень 4 — Текстовое сходство:
-          - Очень похожее описание = подозрение на дубликат
-          - Копипаст текста между объявлениями
-
-          Как указать дубликат:
-          - Поле duplicate_of = avito_item_id оригинала
-          - Оригинал = объявление с минимальной ценой в группе
-          - null если не дубликат
-
-          Влияние дубликатов:
-          - НЕ учитываются в подсчёте оригиналов
-          - Нужны для честной статистики
+        description: |-
+          Инструкции для модели: как определить дубликаты визуально. Уровень 2 — Визуальное сходство: BUG2-POSITION-TEST-V3
         flow:
         - reference-photo-criteria
-
       reference-photo-criteria:
         task: "2.7"
         pack: "pack-agent1-prompt"
@@ -2471,7 +2328,8 @@ algorithms:
           - image_order начинается с 1
         flow:
         - exit-prompt-ready
-
+        docs:
+        - test-doc-item
       exit-prompt-ready:
         task: "2.8"
         pack: "pack-agent1-prompt"
@@ -3134,7 +2992,7 @@ algorithms:
       exit-done:
         task: "3.20"
         pack: "pack-websearch-save"
-        title: "EXIT: Web Search завершён"
+        title: "EXIT: LIVE UPDATE WORKS!"
         type: exit
         description: |
           Возврат результатов Web Search в Orchestrator.
@@ -3180,10 +3038,6 @@ algorithms:
           Следующий шаг: Точка 3 в Orchestrator.
         flow:
         - orchestrator/point-3-usa-price
-
-  # ═══════════════════════════════════════════════════════════════════════════
-  # AGENT 2 — Финальный анализ
-  # ═══════════════════════════════════════════════════════════════════════════
   agent-2:
     title: "Agent 2 — Финальный анализ"
     overview: |
@@ -3241,7 +3095,6 @@ algorithms:
         - margin-formula
         flow:
         - encode-images
-
       encode-images:
         task: "4.3"
         pack: "pack-agent2-prepare"

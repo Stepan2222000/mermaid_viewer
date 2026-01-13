@@ -85,6 +85,9 @@ def generate_mapping() -> Dict[str, Any]:
                 docs_list = step_data.get('docs', [])
                 if docs_list is None:
                     docs_list = []
+                elif isinstance(docs_list, str):
+                    # ИСПРАВЛЕНИЕ: если docs — строка, оборачиваем в список
+                    docs_list = [docs_list]
                 docs_list = [str(d) for d in docs_list]
 
                 mapping[node_id] = {
