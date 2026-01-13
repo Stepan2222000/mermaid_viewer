@@ -25,8 +25,8 @@
     display: flex;
     gap: 0.5rem;
     padding: 0.5rem;
-    background: rgba(20, 23, 28, 0.85);
-    backdrop-filter: blur(12px);
+    background: rgba(20, 23, 28, 0.95);
+    /* backdrop-filter убран для производительности */
     border: 1px solid var(--border);
     border-radius: 12px;
     z-index: 100;
@@ -98,8 +98,8 @@
     align-items: center;
     gap: 0.5rem;
     padding: 0.5rem 0.75rem;
-    background: rgba(20, 23, 28, 0.9);
-    backdrop-filter: blur(12px);
+    background: rgba(20, 23, 28, 0.97);
+    /* backdrop-filter убран для производительности */
     border: 1px solid var(--border);
     border-radius: 8px;
     z-index: 100;

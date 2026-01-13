@@ -16,8 +16,15 @@ set -e
 # КОНФИГУРАЦИЯ
 # ═══════════════════════════════════════════════════════════════
 
-# Автоматическое определение пути к проекту (относительно скрипта)
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Автоматическое определение пути к проекту (с разрешением симлинков)
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+# Разрешаем симлинки
+while [ -L "$SCRIPT_PATH" ]; do
+    SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+    SCRIPT_PATH="$(readlink "$SCRIPT_PATH")"
+    [[ "$SCRIPT_PATH" != /* ]] && SCRIPT_PATH="$SCRIPT_DIR/$SCRIPT_PATH"
+done
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 MERMAID_PROJECT="$(dirname "$SCRIPT_DIR")"
 BACKEND_DIR="$MERMAID_PROJECT/backend"
 FRONTEND_DIR="$MERMAID_PROJECT/frontend"
