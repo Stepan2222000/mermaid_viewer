@@ -9,6 +9,12 @@ let searchResults = [];
 let currentSearchIndex = -1;
 let highlightedElements = [];
 
+// ИСПРАВЛЕНИЕ: Сохраняем ссылки на DOM элементы для поиска
+let searchDiagramContainer = null;
+let searchCounterEl = null;
+let searchPrevBtnEl = null;
+let searchNextBtnEl = null;
+
 // Callbacks
 let onNodeClick = null;
 
@@ -95,6 +101,7 @@ export async function rerenderDiagram(mermaid, mermaidCode, diagramContainer, no
 }
 
 // Перенесено из index.html (строки 1213-1266)
+// ИСПРАВЛЕНО: упрощена логика инициализации, добавлен автоматический fit
 export function setupPanZoom(diagramContainer, zoomIndicatorEl = null) {
     const svgElement = diagramContainer.querySelector('svg');
     if (!svgElement) return;
@@ -105,9 +112,9 @@ export function setupPanZoom(diagramContainer, zoomIndicatorEl = null) {
     panZoomInstance = svgPanZoom(svgElement, {
         zoomEnabled: true,
         controlIconsEnabled: false,
-        fit: true,
-        center: true,
-        minZoom: 0.1,
+        fit: false,  // Отключаем автоматический fit - сделаем вручную
+        center: false,
+        minZoom: 0.001,  // Уменьшено для огромных диаграмм
         maxZoom: 100,
         zoomScaleSensitivity: 0.3,
         mouseWheelZoomEnabled: false,
@@ -132,22 +139,26 @@ export function setupPanZoom(diagramContainer, zoomIndicatorEl = null) {
         updateZoomIndicator(zoomIndicatorEl);
     }, { passive: false });
 
-    // Умный зум для больших диаграмм (перенесено из строк 1250-1265)
+    // ИСПРАВЛЕНО: Простой fit + center для начального отображения
+    // Вместо сложной логики "умного зума" - просто вписываем диаграмму
+    panZoomInstance.fit();
+    panZoomInstance.center();
+
+    // Для очень больших диаграмм немного увеличиваем масштаб
+    // чтобы узлы были видны
     const sizes = panZoomInstance.getSizes();
     const realZoom = sizes.realZoom;
-    const MIN_REAL_ZOOM = 0.12;
+    const MIN_VISIBLE_ZOOM = 0.05;  // Минимальный зум чтобы было хоть что-то видно
 
-    if (realZoom < MIN_REAL_ZOOM) {
-        const zoomMultiplier = MIN_REAL_ZOOM / realZoom;
-        panZoomInstance.zoom(zoomMultiplier);
-        const newSizes = panZoomInstance.getSizes();
-        const scaledWidth = newSizes.viewBox.width * zoomMultiplier * realZoom;
-        panZoomInstance.pan({
-            x: (newSizes.width - scaledWidth) / 2,
-            y: 50
-        });
+    if (realZoom < MIN_VISIBLE_ZOOM) {
+        // Увеличиваем до минимального видимого уровня
+        const targetZoom = MIN_VISIBLE_ZOOM / realZoom;
+        panZoomInstance.zoom(targetZoom);
+        panZoomInstance.center();
     }
+
     updateZoomIndicator(zoomIndicatorEl);
+    console.log('Pan-zoom initialized, realZoom:', realZoom);
 }
 
 // === ОБРАБОТЧИКИ КЛИКОВ НА УЗЛАХ ===
@@ -258,13 +269,19 @@ export function updateSearchCounter(searchCounterEl, searchPrevBtn = null, searc
     if (searchNextBtn) searchNextBtn.disabled = searchResults.length === 0;
 }
 
-export function searchInDiagram(query, diagramContainer, searchCounterEl, searchPrevBtn, searchNextBtn) {
+export function searchInDiagram(query, diagramContainer, counterEl, prevBtn, nextBtn) {
+    // ИСПРАВЛЕНИЕ: Сохраняем ссылки на DOM элементы в модульных переменных
+    searchDiagramContainer = diagramContainer;
+    searchCounterEl = counterEl;
+    searchPrevBtnEl = prevBtn;
+    searchNextBtnEl = nextBtn;
+
     clearSearchHighlights();
     searchResults = [];
     currentSearchIndex = -1;
 
     if (!query || query.trim().length === 0) {
-        updateSearchCounter(searchCounterEl, searchPrevBtn, searchNextBtn);
+        updateSearchCounterInternal();
         return;
     }
 
@@ -291,10 +308,10 @@ export function searchInDiagram(query, diagramContainer, searchCounterEl, search
     if (searchResults.length > 0) {
         currentSearchIndex = 0;
         highlightResults();
-        navigateToResult(0);
+        navigateToResultInternal(0);
     }
 
-    updateSearchCounter(searchCounterEl, searchPrevBtn, searchNextBtn);
+    updateSearchCounterInternal();
 }
 
 function highlightResults() {
@@ -313,7 +330,19 @@ function highlightResults() {
     });
 }
 
-export function navigateToResult(index, diagramContainer, searchCounterEl, searchPrevBtn, searchNextBtn) {
+// ИСПРАВЛЕНИЕ: Внутренняя функция обновления счётчика (использует сохранённые ссылки)
+function updateSearchCounterInternal() {
+    if (searchResults.length === 0) {
+        if (searchCounterEl) searchCounterEl.textContent = '0/0';
+    } else {
+        if (searchCounterEl) searchCounterEl.textContent = `${currentSearchIndex + 1}/${searchResults.length}`;
+    }
+    if (searchPrevBtnEl) searchPrevBtnEl.disabled = searchResults.length === 0;
+    if (searchNextBtnEl) searchNextBtnEl.disabled = searchResults.length === 0;
+}
+
+// ИСПРАВЛЕНИЕ: Внутренняя функция навигации (использует сохранённые ссылки)
+function navigateToResultInternal(index) {
     if (searchResults.length === 0) return;
 
     // Обновляем индекс с циклическим переходом
@@ -322,15 +351,15 @@ export function navigateToResult(index, diagramContainer, searchCounterEl, searc
     currentSearchIndex = index;
 
     highlightResults();
-    updateSearchCounter(searchCounterEl, searchPrevBtn, searchNextBtn);
+    updateSearchCounterInternal();
 
     // Центрируем вид на найденном элементе
     const node = searchResults[currentSearchIndex];
-    if (!node || !panZoomInstance) return;
+    if (!node || !panZoomInstance || !searchDiagramContainer) return;
 
     // Используем getBoundingClientRect для надёжного определения позиции
     const nodeRect = node.getBoundingClientRect();
-    const containerRect = diagramContainer.getBoundingClientRect();
+    const containerRect = searchDiagramContainer.getBoundingClientRect();
 
     // Центр элемента на экране
     const nodeCenterX = nodeRect.left + nodeRect.width / 2;
@@ -354,10 +383,20 @@ export function navigateToResult(index, diagramContainer, searchCounterEl, searc
     });
 }
 
+// Публичные функции для совместимости (делегируют к внутренним)
+export function navigateToResult(index, diagramContainer, counterEl, prevBtn, nextBtn) {
+    // Если переданы аргументы - сохраняем их
+    if (diagramContainer) searchDiagramContainer = diagramContainer;
+    if (counterEl) searchCounterEl = counterEl;
+    if (prevBtn) searchPrevBtnEl = prevBtn;
+    if (nextBtn) searchNextBtnEl = nextBtn;
+    navigateToResultInternal(index);
+}
+
 export function nextSearchResult(diagramContainer, searchCounterEl, searchPrevBtn, searchNextBtn) {
-    navigateToResult(currentSearchIndex + 1, diagramContainer, searchCounterEl, searchPrevBtn, searchNextBtn);
+    navigateToResultInternal(currentSearchIndex + 1);
 }
 
 export function prevSearchResult(diagramContainer, searchCounterEl, searchPrevBtn, searchNextBtn) {
-    navigateToResult(currentSearchIndex - 1, diagramContainer, searchCounterEl, searchPrevBtn, searchNextBtn);
+    navigateToResultInternal(currentSearchIndex - 1);
 }

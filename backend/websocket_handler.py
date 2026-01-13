@@ -17,13 +17,17 @@ def setup_websocket(app):
     async def websocket_endpoint(websocket: WebSocket):
         """WebSocket для двусторонней синхронизации"""
         import config
-        from yaml_ops import get_diagram_data, save_yaml_file
+        from yaml_ops import get_diagram_data, save_yaml_file, load_yaml_file
         from node_update import update_step_data, update_algorithm_data
 
         await websocket.accept()
         config.connected_clients.add(websocket)
 
         try:
+            # ИСПРАВЛЕНИЕ: Перечитываем YAML при подключении нового клиента
+            # чтобы он получил актуальные данные (внешние изменения)
+            load_yaml_file()
+
             # Отправляем начальные данные
             diagram_data = get_diagram_data()
             await websocket.send_json({

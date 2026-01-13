@@ -7,7 +7,7 @@ import asyncio
 
 # File Watcher
 from watchdog.observers import Observer
-from watchdog.events import FileSystemEventHandler, FileModifiedEvent
+from watchdog.events import FileSystemEventHandler, FileModifiedEvent, FileMovedEvent
 from pathlib import Path
 
 
@@ -22,14 +22,26 @@ class YAMLFileHandler(FileSystemEventHandler):
         self.loop = loop
         self.last_modified = 0
 
+    def on_any_event(self, event):
+        """Логируем ВСЕ события для диагностики"""
+        print(f"[File Watcher DEBUG] Event: {event.event_type}, path: {event.src_path}")
+
     def on_modified(self, event):
         import config
         from yaml_ops import load_yaml_file, get_diagram_data
 
+        print(f"[File Watcher] on_modified called: {event.src_path}")
+
         if not isinstance(event, FileModifiedEvent):
+            print(f"[File Watcher] Не FileModifiedEvent, а {type(event)}")
             return
 
-        if Path(event.src_path).resolve() != config.yaml_path.resolve():
+        resolved_event = Path(event.src_path).resolve()
+        resolved_config = config.yaml_path.resolve()
+        print(f"[File Watcher] Сравнение путей: {resolved_event} vs {resolved_config}")
+
+        if resolved_event != resolved_config:
+            print(f"[File Watcher] Путь не совпадает, пропускаем")
             return
 
         # Debounce: игнорируем события чаще чем debounce_ms
@@ -39,11 +51,56 @@ class YAMLFileHandler(FileSystemEventHandler):
             return
         self.last_modified = now
 
+        print(f"[File Watcher] Обнаружено изменение: {event.src_path}")
+
         # Запускаем обновление в event loop
-        asyncio.run_coroutine_threadsafe(
-            notify_file_changed(),
-            self.loop
-        )
+        try:
+            future = asyncio.run_coroutine_threadsafe(
+                notify_file_changed(),
+                self.loop
+            )
+            # Добавляем callback для отслеживания результата
+            future.add_done_callback(
+                lambda f: print(f"[File Watcher] Уведомление отправлено: {f.exception() or 'OK'}")
+            )
+        except Exception as e:
+            print(f"[File Watcher] Ошибка: {e}")
+
+    def on_moved(self, event):
+        """Обработка перемещения файла (sed -i на macOS создаёт temp файл и переименовывает)"""
+        import config
+
+        if not isinstance(event, FileMovedEvent):
+            return
+
+        # Проверяем что файл ПЕРЕМЕЩЁН В наш yaml файл
+        resolved_dest = Path(event.dest_path).resolve()
+        resolved_config = config.yaml_path.resolve()
+
+        print(f"[File Watcher] on_moved: {event.src_path} → {event.dest_path}")
+
+        if resolved_dest != resolved_config:
+            return
+
+        # Debounce
+        import time
+        now = time.time() * 1000
+        if now - self.last_modified < config.debounce_ms:
+            return
+        self.last_modified = now
+
+        print(f"[File Watcher] Файл обновлён через переименование: {event.dest_path}")
+
+        try:
+            future = asyncio.run_coroutine_threadsafe(
+                notify_file_changed(),
+                self.loop
+            )
+            future.add_done_callback(
+                lambda f: print(f"[File Watcher] Уведомление (moved) отправлено: {f.exception() or 'OK'}")
+            )
+        except Exception as e:
+            print(f"[File Watcher] Ошибка (moved): {e}")
 
 
 async def notify_file_changed():
