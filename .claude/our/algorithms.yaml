@@ -1000,7 +1000,6 @@ algorithms:
           Метод: process_articles_with_cache()
         flow:
         - deploy-workers
-
       deploy-workers:
         task: "1.2"
         pack: "pack-avito-parser"
@@ -2379,8 +2378,8 @@ algorithms:
         pack: "pack-websearch-serper"
         title: "Точка входа Web Search"
         type: start
-        description: |
-          Точка входа модуля Web Search.
+        description: |2
+           модуля Web Search.
 
           ВОЗОБНОВЛЯЕМОСТЬ ПРИ ПОВТОРНОМ ЗАПУСКЕ:
           Если программа упала и мы заново запускаем обработку того же артикула
@@ -2406,7 +2405,6 @@ algorithms:
         - web-search-config
         flow:
         - check-search-flags
-
       check-search-flags:
         task: "3.2"
         pack: "pack-websearch-serper"

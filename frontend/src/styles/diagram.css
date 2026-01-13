@@ -56,6 +56,18 @@
     transform: scale(0.95);
 }
 
+/* Активное состояние кнопки (когда sidebar открыт) */
+.control-btn.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: white;
+}
+
+.control-btn.active:hover {
+    background: var(--accent);
+    filter: brightness(1.1);
+}
+
 .control-btn svg {
     width: 20px;
     height: 20px;

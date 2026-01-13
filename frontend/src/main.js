@@ -37,7 +37,11 @@ import {
     closeSidebar,
     updateSaveStatus,
     notifySaved,
-    getCurrentEditNode  // ИСПРАВЛЕНИЕ BUG-2
+    getCurrentEditNode,  // ИСПРАВЛЕНИЕ BUG-2
+    toggleSidebar,
+    isSidebarOpen,
+    setOnSidebarToggle,
+    updateNodeMapping
 } from './sidebar.js';
 
 // === ГЛОБАЛЬНОЕ СОСТОЯНИЕ ===
@@ -65,6 +69,7 @@ const fitBtn = document.getElementById('fitBtn');
 const resetBtn = document.getElementById('resetBtn');
 const fullscreenBtn = document.getElementById('fullscreenBtn');
 const searchBtn = document.getElementById('searchBtn');
+const sidebarToggleBtn = document.getElementById('sidebarToggleBtn');
 
 // Search panel
 const searchPanel = document.getElementById('searchPanel');
@@ -82,6 +87,7 @@ const sidebarBody = document.getElementById('sidebarBody');
 const sidebarCloseBtn = document.getElementById('sidebarCloseBtn');
 const saveIndicator = document.getElementById('saveIndicator');
 const saveStatus = document.getElementById('saveStatus');
+const sidebarResizeHandle = document.getElementById('sidebarResizeHandle');
 
 // === УТИЛИТЫ ===
 // Перенесено из index.html (строки 1543-1558)
@@ -108,7 +114,8 @@ function showLoading(show) {
         body: sidebarBody,
         indicator: saveIndicator,
         status: saveStatus,
-        closeBtn: sidebarCloseBtn
+        closeBtn: sidebarCloseBtn,
+        resizeHandleEl: sidebarResizeHandle
     });
 
     // Callback для клика на узлы диаграммы
@@ -205,6 +212,7 @@ function showLoading(show) {
             console.log('Received initial data from server');
             mermaidCode = code;
             nodeMapping = mapping;
+            updateNodeMapping(mapping); // Для toggle sidebar
 
             try {
                 await renderDiagramFromServer(mermaid, mermaidCode, diagramContainer, nodeMapping);
@@ -235,6 +243,7 @@ function showLoading(show) {
 
             mermaidCode = code;
             nodeMapping = mapping;
+            updateNodeMapping(mapping); // Для toggle sidebar
 
             // ИСПРАВЛЕНИЕ BUG-2: Установить lastSaveTime СРАЗУ при получении node_saved
             // ДО вызова rerenderDiagram, чтобы file_changed был проигнорирован
@@ -316,6 +325,19 @@ function showLoading(show) {
     // Search button
     searchBtn.addEventListener('click', () => {
         openSearch(searchPanel, searchInput);
+    });
+
+    // Sidebar toggle button
+    sidebarToggleBtn.addEventListener('click', () => {
+        const success = toggleSidebar();
+        if (!success) {
+            showToast('Сначала выберите узел на диаграмме', 'info');
+        }
+    });
+
+    // Callback для обновления состояния кнопки toggle
+    setOnSidebarToggle((isOpen) => {
+        sidebarToggleBtn.classList.toggle('active', isOpen);
     });
 
     // Search input

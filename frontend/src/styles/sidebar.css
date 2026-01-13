@@ -81,6 +81,9 @@
     flex: 1;
     overflow-y: auto;
     padding: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0; /* Важно для flex overflow */
 }
 
 /* Футер с индикатором сохранения */
@@ -264,6 +267,10 @@ body.sidebar-open #diagramContainer {
 .tabs-container {
     padding: 0 1.25rem 1rem;
     border-bottom: 1px solid var(--border);
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0; /* Важно для flex overflow */
 }
 
 .tabs-header {
@@ -298,11 +305,16 @@ body.sidebar-open #diagramContainer {
 
 .tab-content {
     position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0; /* Важно для flex overflow */
 }
 
 /* UI-1: Большой textarea для Description/Impl/Docs */
 .tab-textarea {
-    min-height: 200px;
+    flex: 1;
+    min-height: 150px; /* Минимум, но растянется на всё доступное */
     resize: vertical;
     line-height: 1.6;
 }
@@ -311,4 +323,33 @@ body.sidebar-open #diagramContainer {
     margin-top: 0.5rem;
     font-size: 0.75rem;
     color: var(--text-muted);
+}
+
+/* === RESIZE HANDLE === */
+.sidebar-resize-handle {
+    position: absolute;
+    left: -3px;
+    top: 0;
+    width: 6px;
+    height: 100%;
+    cursor: col-resize;
+    background: transparent;
+    z-index: 101;
+    transition: background 0.15s ease;
+}
+
+.sidebar-resize-handle:hover,
+.sidebar-resize-handle.active {
+    background: var(--accent);
+}
+
+/* При ресайзе — убираем transition на sidebar для плавности */
+.sidebar.resizing {
+    transition: none;
+}
+
+/* Блокируем выделение текста во время resize */
+body.sidebar-resizing {
+    user-select: none;
+    cursor: col-resize !important;
 }

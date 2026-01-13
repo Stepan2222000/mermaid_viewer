@@ -4,9 +4,21 @@
 
 import { sendSaveNode, sendSaveAlgorithm, isConnected } from './websocket.js';
 
+// === RESIZE CONSTANTS ===
+const MIN_SIDEBAR_WIDTH = 300;
+const MAX_SIDEBAR_WIDTH_PERCENT = 0.7; // 70% viewport
+const DEFAULT_SIDEBAR_WIDTH = 380;
+const SIDEBAR_WIDTH_KEY = 'mermaid-sidebar-width';
+
 let currentEditNode = null;
 let saveDebounceTimer = null;
 let currentTab = 'description'; // UI-2: Текущий активный таб (description | impl | docs)
+let isResizing = false;
+
+// Toggle sidebar: запоминаем последний выбранный узел
+let lastSelectedMermaidId = null;
+let lastNodeMapping = null;
+let onSidebarToggleCallback = null; // callback для обновления кнопки
 
 // DOM элементы (устанавливаются через init)
 let sidebarEl = null;
@@ -16,6 +28,7 @@ let sidebarBody = null;
 let saveIndicator = null;
 let saveStatus = null;
 let sidebarCloseBtn = null;
+let resizeHandle = null;
 
 export function initSidebar({
     sidebar,
@@ -24,7 +37,8 @@ export function initSidebar({
     body,
     indicator,
     status,
-    closeBtn
+    closeBtn,
+    resizeHandleEl
 }) {
     sidebarEl = sidebar;
     sidebarIcon = icon;
@@ -33,6 +47,7 @@ export function initSidebar({
     saveIndicator = indicator;
     saveStatus = status;
     sidebarCloseBtn = closeBtn;
+    resizeHandle = resizeHandleEl;
 
     // Event listeners
     if (sidebarCloseBtn) {
@@ -46,6 +61,82 @@ export function initSidebar({
             closeSidebar();
         }
     });
+
+    // === RESIZE HANDLE EVENTS ===
+    if (resizeHandle) {
+        setupResizeHandle();
+    }
+}
+
+// === RESIZE HANDLE LOGIC ===
+function setupResizeHandle() {
+    resizeHandle.addEventListener('mousedown', startResize);
+}
+
+function startResize(e) {
+    e.preventDefault();
+    isResizing = true;
+
+    // Добавляем классы для визуального feedback
+    resizeHandle.classList.add('active');
+    sidebarEl.classList.add('resizing');
+    document.body.classList.add('sidebar-resizing');
+
+    // Глобальные события для отслеживания мыши
+    document.addEventListener('mousemove', doResize);
+    document.addEventListener('mouseup', stopResize);
+}
+
+function doResize(e) {
+    if (!isResizing) return;
+
+    // Новая ширина = расстояние от правого края до мыши
+    const viewportWidth = window.innerWidth;
+    const maxWidth = viewportWidth * MAX_SIDEBAR_WIDTH_PERCENT;
+    let newWidth = viewportWidth - e.clientX;
+
+    // Применяем ограничения
+    newWidth = Math.max(MIN_SIDEBAR_WIDTH, newWidth);
+    newWidth = Math.min(maxWidth, newWidth);
+
+    // Применяем ширину
+    sidebarEl.style.width = `${newWidth}px`;
+}
+
+function stopResize() {
+    if (!isResizing) return;
+    isResizing = false;
+
+    // Убираем классы
+    resizeHandle.classList.remove('active');
+    sidebarEl.classList.remove('resizing');
+    document.body.classList.remove('sidebar-resizing');
+
+    // Убираем глобальные события
+    document.removeEventListener('mousemove', doResize);
+    document.removeEventListener('mouseup', stopResize);
+
+    // Сохраняем в localStorage
+    const currentWidth = parseInt(sidebarEl.style.width, 10);
+    if (currentWidth) {
+        localStorage.setItem(SIDEBAR_WIDTH_KEY, currentWidth.toString());
+        console.log('Sidebar width saved:', currentWidth);
+    }
+}
+
+function restoreSidebarWidth() {
+    const savedWidth = localStorage.getItem(SIDEBAR_WIDTH_KEY);
+    if (savedWidth) {
+        const width = parseInt(savedWidth, 10);
+        const viewportWidth = window.innerWidth;
+        const maxWidth = viewportWidth * MAX_SIDEBAR_WIDTH_PERCENT;
+
+        // Проверяем что сохранённая ширина валидна
+        if (width >= MIN_SIDEBAR_WIDTH && width <= maxWidth) {
+            sidebarEl.style.width = `${width}px`;
+            console.log('Sidebar width restored:', width);
+        }
+    }
 }
 
 // Перенесено из index.html (строки 1300-1323)
@@ -56,8 +147,15 @@ export function openSidebar(mermaidId, nodeMapping) {
         return;
     }
 
+    // Сохраняем для toggle
+    lastSelectedMermaidId = mermaidId;
+    lastNodeMapping = nodeMapping;
+
     currentEditNode = { mermaidId, ...nodeInfo };
     console.log('Opening sidebar for:', currentEditNode);
+
+    // Восстанавливаем сохранённую ширину
+    restoreSidebarWidth();
 
     // Настраиваем заголовок
     if (nodeInfo.type === 'algorithm') {
@@ -73,6 +171,11 @@ export function openSidebar(mermaidId, nodeMapping) {
     updateSaveStatus('idle');
     sidebarEl.classList.add('open');
     document.body.classList.add('sidebar-open');
+
+    // Уведомляем о смене состояния
+    if (onSidebarToggleCallback) {
+        onSidebarToggleCallback(true);
+    }
 }
 
 // Перенесено из index.html (строки 1325-1329)
@@ -83,6 +186,41 @@ export function closeSidebar() {
     document.body.classList.remove('sidebar-open');
     currentEditNode = null;
     clearTimeout(saveDebounceTimer);
+
+    // Уведомляем о смене состояния (НЕ сбрасываем lastSelectedMermaidId!)
+    if (onSidebarToggleCallback) {
+        onSidebarToggleCallback(false);
+    }
+}
+
+// === TOGGLE SIDEBAR ===
+export function toggleSidebar() {
+    if (isSidebarOpen()) {
+        closeSidebar();
+    } else {
+        // Открываем с последним выбранным узлом
+        if (lastSelectedMermaidId && lastNodeMapping) {
+            openSidebar(lastSelectedMermaidId, lastNodeMapping);
+        } else {
+            console.log('Нет выбранного узла для открытия sidebar');
+            return false; // Нет узла для открытия
+        }
+    }
+    return true;
+}
+
+export function isSidebarOpen() {
+    return sidebarEl && sidebarEl.classList.contains('open');
+}
+
+// Callback для обновления кнопки toggle в main.js
+export function setOnSidebarToggle(callback) {
+    onSidebarToggleCallback = callback;
+}
+
+// Обновить маппинг (при обновлении диаграммы)
+export function updateNodeMapping(newMapping) {
+    lastNodeMapping = newMapping;
 }
 
 // UI-1+2: Переделанный layout с табами
@@ -107,7 +245,7 @@ function renderStepEditor(nodeInfo) {
                 <button class="tab-btn" data-tab="docs">Docs</button>
             </div>
             <div class="tab-content">
-                <textarea class="form-input form-textarea tab-textarea" id="edit-tab-content" placeholder="Описание...">${escapeHtml(data.description || '')}</textarea>
+                <textarea class="form-input form-textarea tab-textarea" id="edit-tab-content" placeholder="Описание..." spellcheck="false" autocomplete="off" autocorrect="off">${escapeHtml(data.description || '')}</textarea>
                 <p class="form-hint tab-hint" id="tab-hint">Подробное описание шага</p>
             </div>
         </div>
@@ -158,7 +296,7 @@ function renderStepEditor(nodeInfo) {
             <div class="section-content">
                 <div class="form-group">
                     <label class="form-label">Flow</label>
-                    <textarea class="form-input form-textarea small" id="edit-flow" placeholder="step-name&#10;other-step: &quot;условие&quot;">${escapeHtml((data.flow || []).join('\n'))}</textarea>
+                    <textarea class="form-input form-textarea small" id="edit-flow" placeholder="step-name&#10;other-step: &quot;условие&quot;" spellcheck="false" autocomplete="off" autocorrect="off">${escapeHtml((data.flow || []).join('\n'))}</textarea>
                     <p class="form-hint">Каждая строка = переход. Формат: step-name или step-name: "условие"</p>
                 </div>
             </div>
@@ -182,7 +320,7 @@ function renderAlgorithmEditor(nodeInfo) {
                 </div>
                 <div class="form-group">
                     <label class="form-label">Overview</label>
-                    <textarea class="form-input form-textarea" id="edit-overview" placeholder="Описание алгоритма...">${escapeHtml(data.overview || '')}</textarea>
+                    <textarea class="form-input form-textarea" id="edit-overview" placeholder="Описание алгоритма..." spellcheck="false" autocomplete="off" autocorrect="off">${escapeHtml(data.overview || '')}</textarea>
                 </div>
             </div>
         </div>
