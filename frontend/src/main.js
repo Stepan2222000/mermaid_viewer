@@ -41,7 +41,9 @@ import {
     toggleSidebar,
     isSidebarOpen,
     setOnSidebarToggle,
-    updateNodeMapping
+    updateNodeMapping,
+    saveCurrentNode,     // Для Cmd+S
+    getSaveMode          // Для проверки режима
 } from './sidebar.js';
 
 // === ГЛОБАЛЬНОЕ СОСТОЯНИЕ ===
@@ -49,9 +51,11 @@ let mermaid = null;
 let mermaidCode = null;
 let nodeMapping = {};
 
-// ИСПРАВЛЕНИЕ BUG-2: Debounce для file_changed после node_saved
+// ИСПРАВЛЕНИЕ BUG-2 v3: Защита от двойного rerender и race conditions
 let lastSaveTime = 0;
 const FILE_CHANGED_DEBOUNCE_MS = 2000; // игнорировать file_changed 2 сек после save
+let lastProcessedMermaidCode = null;  // для проверки дубликатов кода
+let rerenderInProgress = false;        // блокировка параллельных rerenderов
 
 // === DOM ЭЛЕМЕНТЫ ===
 // Перенесено из index.html (строки 959-1001)
@@ -89,6 +93,10 @@ const saveIndicator = document.getElementById('saveIndicator');
 const saveStatus = document.getElementById('saveStatus');
 const sidebarResizeHandle = document.getElementById('sidebarResizeHandle');
 
+// Save mode controls (НОВОЕ: режим сохранения)
+const saveModeToggle = document.getElementById('saveModeToggle');
+const saveBtn = document.getElementById('saveBtn');
+
 // === УТИЛИТЫ ===
 // Перенесено из index.html (строки 1543-1558)
 function showToast(message, type = 'info') {
@@ -115,7 +123,9 @@ function showLoading(show) {
         indicator: saveIndicator,
         status: saveStatus,
         closeBtn: sidebarCloseBtn,
-        resizeHandleEl: sidebarResizeHandle
+        resizeHandleEl: sidebarResizeHandle,
+        modeToggle: saveModeToggle,    // НОВОЕ: toggle режима сохранения
+        saveBtnEl: saveBtn              // НОВОЕ: кнопка ручного сохранения
     });
 
     // Callback для клика на узлы диаграммы
@@ -225,39 +235,56 @@ function showLoading(show) {
             }
         },
         onUpdate: async (code, mapping, type) => {
-            console.log('Diagram update:', type);
+            console.log('BUG-2 v3: Diagram update:', type);
 
-            // ИСПРАВЛЕНИЕ BUG-2: Игнорировать file_changed если недавно было save
-            // File Watcher отправляет file_changed сразу после node_saved,
-            // что вызывает второй rerender и сбрасывает позицию
+            // === ЗАЩИТА 1: Блокировка параллельных rerenderов ===
+            // Если rerender уже идёт — просто обновляем данные без перерисовки
+            if (rerenderInProgress) {
+                console.log('BUG-2 v3: Skipping, rerender already in progress');
+                mermaidCode = code;
+                nodeMapping = mapping;
+                return;
+            }
+
+            // === ЗАЩИТА 2: Игнорирование file_changed с тем же кодом ===
+            // Это происходит когда File Watcher срабатывает сразу после нашего сохранения
             if (type === 'file_changed') {
+                // Debounce: игнорировать file_changed сразу после save
                 const timeSinceLastSave = Date.now() - lastSaveTime;
                 if (timeSinceLastSave < FILE_CHANGED_DEBOUNCE_MS) {
-                    console.log('BUG-2: Ignoring file_changed (debounce), ms since save:', timeSinceLastSave);
-                    // Обновляем данные, но НЕ перерисовываем
+                    console.log('BUG-2 v3: Debounce active, ignoring file_changed. ms:', timeSinceLastSave);
                     mermaidCode = code;
                     nodeMapping = mapping;
                     return;
                 }
+
+                // Пропускаем если код не изменился (дубликат события)
+                if (code === lastProcessedMermaidCode) {
+                    console.log('BUG-2 v3: Duplicate code, skipping rerender');
+                    return;
+                }
             }
 
-            mermaidCode = code;
-            nodeMapping = mapping;
-            updateNodeMapping(mapping); // Для toggle sidebar
-
-            // ИСПРАВЛЕНИЕ BUG-2: Установить lastSaveTime СРАЗУ при получении node_saved
-            // ДО вызова rerenderDiagram, чтобы file_changed был проигнорирован
+            // === ЗАЩИТА 3: Установить lastSaveTime ДО rerender ===
+            // Чтобы file_changed, который придёт ПОЗЖЕ, был проигнорирован
             if (type === 'node_saved' || type === 'algorithm_saved') {
                 lastSaveTime = Date.now();
-                console.log('BUG-2: Set lastSaveTime BEFORE rerender:', lastSaveTime);
+                console.log('BUG-2 v3: Set lastSaveTime BEFORE rerender:', lastSaveTime);
             }
 
-            // ИСПРАВЛЕНИЕ BUG-2: Передаём focusNodeId в rerenderDiagram
-            // для сохранения позиции редактируемого узла на экране
+            // Обновляем глобальное состояние
+            mermaidCode = code;
+            nodeMapping = mapping;
+            lastProcessedMermaidCode = code;
+            updateNodeMapping(mapping);
+
+            // Получаем текущий редактируемый узел для сохранения позиции
             const editNode = getCurrentEditNode();
             const focusNodeId = editNode ? editNode.mermaidId : null;
 
             try {
+                // === ГЛАВНЫЙ RERENDER С БЛОКИРОВКОЙ ===
+                rerenderInProgress = true;
                 await rerenderDiagram(mermaid, mermaidCode, diagramContainer, nodeMapping, focusNodeId);
 
                 if (type === 'node_saved' || type === 'algorithm_saved') {
@@ -265,6 +292,9 @@ function showLoading(show) {
                 }
             } catch (error) {
                 console.error('Re-render error:', error);
+            } finally {
+                // Снимаем блокировку в любом случае
+                rerenderInProgress = false;
             }
         },
         onErr: (message) => {
@@ -381,6 +411,15 @@ function showLoading(show) {
         if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
             e.preventDefault();
             openSearch(searchPanel, searchInput);
+        }
+
+        // Cmd+S — сохранить (в ручном режиме)
+        if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+            e.preventDefault();
+            if (getSaveMode() === 'manual' && isSidebarOpen()) {
+                saveCurrentNode();
+                showToast('Сохранено', 'success');
+            }
         }
 
         // Escape — закрыть поиск (sidebar обрабатывается в sidebar.js)

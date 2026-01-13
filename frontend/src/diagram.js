@@ -22,6 +22,55 @@ export function setOnNodeClick(callback) {
     onNodeClick = callback;
 }
 
+// === BUG-2 v3: Вспомогательные функции для надёжного восстановления позиции ===
+
+/**
+ * Ждёт пока SVG будет полностью готова (layout рассчитан, элементы доступны)
+ * Использует requestAnimationFrame вместо фиксированного timeout
+ */
+function waitForSVGReady(svgElement, maxWait = 2000) {
+    // Упрощённая версия: просто ждём 100ms для стабилизации layout
+    // requestAnimationFrame может не работать корректно в некоторых контекстах
+    return new Promise((resolve) => {
+        console.log('BUG-2 v3: waitForSVGReady - using simple 100ms delay');
+        setTimeout(() => {
+            const rect = svgElement.getBoundingClientRect();
+            const nodeCount = svgElement.querySelectorAll('g.node').length;
+            console.log('BUG-2 v3: SVG ready after 100ms. Size:', rect.width + 'x' + rect.height, ', nodeCount:', nodeCount);
+            resolve(true);
+        }, 100);
+    });
+}
+
+/**
+ * Надёжный поиск узла по mermaidId с несколькими стратегиями
+ */
+function findNodeByMermaidId(svgElement, mermaidId) {
+    if (!svgElement || !mermaidId) return null;
+    const nodes = svgElement.querySelectorAll('g.node');
+
+    for (const node of nodes) {
+        const fullId = node.id || '';
+
+        // Стратегия 1: data-атрибут (если был установлен в setupNodeClickHandlers)
+        if (node.dataset.mermaidId === mermaidId) {
+            return node;
+        }
+
+        // Стратегия 2: Точное совпадение паттерна flowchart-{ID}-{N}
+        const match = fullId.match(/^flowchart-(.+)-(\d+)$/);
+        if (match && match[1] === mermaidId) {
+            return node;
+        }
+
+        // Стратегия 3: ID как подстрока (fallback)
+        if (fullId.includes(mermaidId)) {
+            return node;
+        }
+    }
+    return null;
+}
+
 export function getPanZoomInstance() {
     return panZoomInstance;
 }
@@ -63,43 +112,139 @@ export async function renderDiagramFromServer(mermaid, mermaidCode, diagramConta
 }
 
 // Перенесено из index.html (строки 1175-1211)
-// ИСПРАВЛЕНИЕ BUG-2: Сохраняем pan/zoom и восстанавливаем, пропуская fit/center
+// BUG-2 FIX v3: Полностью переписанный алгоритм с надёжным восстановлением позиции
 export async function rerenderDiagram(mermaid, mermaidCode, diagramContainer, nodeMapping, focusNodeId = null) {
     if (!mermaid || !mermaidCode) return;
 
-    // ИСПРАВЛЕНИЕ BUG-2: Сохраняем АБСОЛЮТНЫЕ pan/zoom ДО rerender
-    let savedPan = null;
-    let savedZoom = null;
+    // === ШАГ 1: Сохраняем состояние ===
+    let savedState = null;
 
-    if (focusNodeId && panZoomInstance) {
-        savedPan = panZoomInstance.getPan();
-        savedZoom = panZoomInstance.getZoom();
-        console.log('BUG-2: Saved pan:', savedPan, 'zoom:', savedZoom);
+    if (panZoomInstance) {
+        savedState = {
+            zoom: panZoomInstance.getZoom(),
+            pan: panZoomInstance.getPan(),  // fallback на абсолютную позицию
+            nodeScreenPos: null
+        };
+
+        // Node-relative позиционирование (приоритет)
+        if (focusNodeId) {
+            const svgElement = diagramContainer.querySelector('svg');
+            const node = findNodeByMermaidId(svgElement, focusNodeId);
+            if (node) {
+                const rect = node.getBoundingClientRect();
+                savedState.nodeScreenPos = {
+                    id: focusNodeId,
+                    x: rect.left + rect.width / 2,
+                    y: rect.top + rect.height / 2
+                };
+                console.log('BUG-2 v3: Saved node screen pos:', JSON.stringify(savedState.nodeScreenPos));
+            } else {
+                console.log('BUG-2 v3: Node not found for save, will use absolute pan fallback');
+            }
+        }
     }
 
+    // === ШАГ 2: Уничтожаем старый panZoom ===
     if (panZoomInstance) {
         panZoomInstance.destroy();
         panZoomInstance = null;
     }
 
+    // === ШАГ 3: Рендерим новую SVG ===
     try {
         diagramContainer.innerHTML = '';
         const id = 'mermaid-' + (++renderCount);
 
+        console.log('BUG-2 v3: Starting mermaid.render...');
         const { svg } = await mermaid.render(id, mermaidCode);
+        console.log('BUG-2 v3: mermaid.render DONE, svg length:', svg ? svg.length : 0);
+
         diagramContainer.innerHTML = svg;
 
-        await new Promise(resolve => setTimeout(resolve, 50));
+        const svgElement = diagramContainer.querySelector('svg');
+        console.log('BUG-2 v3: svgElement found:', !!svgElement);
 
-        // ИСПРАВЛЕНИЕ BUG-2: Если есть сохранённая позиция — пропускаем fit/center
-        const shouldSkipFit = (savedPan !== null && savedZoom !== null);
-        setupPanZoom(diagramContainer, null, shouldSkipFit);
+        // === ШАГ 4: Ждём готовности SVG (вместо setTimeout 50ms) ===
+        console.log('BUG-2 v3: Waiting for SVG ready...');
+        await waitForSVGReady(svgElement);
+        console.log('BUG-2 v3: SVG ready DONE');
 
-        // ИСПРАВЛЕНИЕ BUG-2: Восстанавливаем pan/zoom напрямую
-        if (shouldSkipFit && panZoomInstance) {
-            panZoomInstance.zoom(savedZoom);
-            panZoomInstance.pan(savedPan);
-            console.log('BUG-2: Restored pan/zoom directly');
+        // === ШАГ 5: Инициализируем panZoom ===
+        const skipFit = savedState !== null;
+        setupPanZoom(diagramContainer, null, skipFit);
+
+        // === ШАГ 6: Восстанавливаем позицию ===
+        if (savedState && panZoomInstance) {
+            console.log('BUG-2 v3: === RESTORE START ===');
+            console.log('BUG-2 v3: savedState.zoom:', savedState.zoom);
+            console.log('BUG-2 v3: savedState.pan:', JSON.stringify(savedState.pan));
+            console.log('BUG-2 v3: savedState.nodeScreenPos:', JSON.stringify(savedState.nodeScreenPos));
+
+            // ШАГ 1: Применяем zoom и СРАЗУ восстанавливаем savedPan
+            // zoom() меняет pan автоматически, поэтому нужно восстановить его
+            panZoomInstance.zoom(savedState.zoom);
+            console.log('BUG-2 v3: After zoom, pan changed to:', JSON.stringify(panZoomInstance.getPan()));
+
+            panZoomInstance.pan(savedState.pan);
+            console.log('BUG-2 v3: Restored savedPan:', JSON.stringify(savedState.pan));
+
+            // КРИТИЧНО: Ждём 2 frame чтобы браузер применил pan перед измерением позиции
+            await new Promise(resolve => {
+                requestAnimationFrame(() => {
+                    requestAnimationFrame(resolve);
+                });
+            });
+            console.log('BUG-2 v3: Waited for 2 frames after pan');
+
+            let restored = false;
+
+            // ШАГ 2: Node-relative коррекция (для компенсации изменения layout)
+            if (savedState.nodeScreenPos) {
+                const newNode = findNodeByMermaidId(svgElement, savedState.nodeScreenPos.id);
+                console.log('BUG-2 v3: Found node:', newNode ? newNode.id : 'NOT FOUND');
+
+                if (newNode) {
+                    const newRect = newNode.getBoundingClientRect();
+                    console.log('BUG-2 v3: newRect:', JSON.stringify({ left: newRect.left, top: newRect.top, width: newRect.width, height: newRect.height }));
+
+                    const newNodeCenterX = newRect.left + newRect.width / 2;
+                    const newNodeCenterY = newRect.top + newRect.height / 2;
+                    console.log('BUG-2 v3: newNodeCenter:', JSON.stringify({ x: newNodeCenterX, y: newNodeCenterY }));
+                    console.log('BUG-2 v3: savedNodeCenter:', JSON.stringify({ x: savedState.nodeScreenPos.x, y: savedState.nodeScreenPos.y }));
+
+                    // delta = где должен быть - где сейчас
+                    const deltaX = savedState.nodeScreenPos.x - newNodeCenterX;
+                    const deltaY = savedState.nodeScreenPos.y - newNodeCenterY;
+                    console.log('BUG-2 v3: screenDelta:', JSON.stringify({ deltaX, deltaY }));
+
+                    // Конвертируем экранные координаты в SVG координаты
+                    const zoom = savedState.zoom;
+                    const svgDeltaX = deltaX / zoom;
+                    const svgDeltaY = deltaY / zoom;
+                    console.log('BUG-2 v3: svgDelta (screenDelta/zoom):', JSON.stringify({ svgDeltaX, svgDeltaY }));
+
+                    // Применяем коррекцию к savedPan (не к текущему!)
+                    // ИСПРАВЛЕНИЕ: минус вместо плюс!
+                    // Если узел сдвинулся вправо (delta < 0), нужно увеличить pan (сдвинуть SVG вправо)
+                    const newPan = {
+                        x: savedState.pan.x - svgDeltaX,
+                        y: savedState.pan.y - svgDeltaY
+                    };
+                    console.log('BUG-2 v3: newPan = savedPan - svgDelta:', JSON.stringify(newPan));
+
+                    panZoomInstance.pan(newPan);
+                    console.log('BUG-2 v3: Final pan:', JSON.stringify(panZoomInstance.getPan()));
+
+                    restored = true;
+                    console.log('BUG-2 v3: Node-relative restore OK');
+                }
+            }
+
+            // Fallback: если узел не найден, savedPan уже восстановлен выше
+            if (!restored) {
+                console.log('BUG-2 v3: Node not found, using savedPan only');
+            }
+            console.log('BUG-2 v3: === RESTORE END ===');
         }
 
         setupNodeClickHandlers(diagramContainer, nodeMapping);

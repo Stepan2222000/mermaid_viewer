@@ -10,10 +10,15 @@ const MAX_SIDEBAR_WIDTH_PERCENT = 0.7; // 70% viewport
 const DEFAULT_SIDEBAR_WIDTH = 380;
 const SIDEBAR_WIDTH_KEY = 'mermaid-sidebar-width';
 
+// === SAVE MODE CONSTANTS ===
+const SAVE_MODE_KEY = 'mermaid-save-mode';
+
 let currentEditNode = null;
 let saveDebounceTimer = null;
 let currentTab = 'description'; // UI-2: Текущий активный таб (description | impl | docs)
 let isResizing = false;
+let saveMode = localStorage.getItem(SAVE_MODE_KEY) || 'auto'; // 'auto' | 'manual'
+let hasUnsavedChanges = false; // Для ручного режима
 
 // Toggle sidebar: запоминаем последний выбранный узел
 let lastSelectedMermaidId = null;
@@ -29,6 +34,8 @@ let saveIndicator = null;
 let saveStatus = null;
 let sidebarCloseBtn = null;
 let resizeHandle = null;
+let saveModeToggle = null;  // Checkbox для переключения режима
+let saveBtn = null;         // Кнопка "Сохранить" для ручного режима
 
 export function initSidebar({
     sidebar,
@@ -38,7 +45,9 @@ export function initSidebar({
     indicator,
     status,
     closeBtn,
-    resizeHandleEl
+    resizeHandleEl,
+    modeToggle,
+    saveBtnEl
 }) {
     sidebarEl = sidebar;
     sidebarIcon = icon;
@@ -48,6 +57,8 @@ export function initSidebar({
     saveStatus = status;
     sidebarCloseBtn = closeBtn;
     resizeHandle = resizeHandleEl;
+    saveModeToggle = modeToggle;
+    saveBtn = saveBtnEl;
 
     // Event listeners
     if (sidebarCloseBtn) {
@@ -66,6 +77,9 @@ export function initSidebar({
     if (resizeHandle) {
         setupResizeHandle();
     }
+
+    // === SAVE MODE CONTROLS ===
+    setupSaveControls();
 }
 
 // === RESIZE HANDLE LOGIC ===
@@ -136,6 +150,56 @@ function restoreSidebarWidth() {
             sidebarEl.style.width = `${width}px`;
             console.log('Sidebar width restored:', width);
         }
+    }
+}
+
+// === SAVE MODE CONTROLS ===
+function setupSaveControls() {
+    // Инициализируем toggle состояние
+    if (saveModeToggle) {
+        saveModeToggle.checked = (saveMode === 'manual');
+        saveModeToggle.addEventListener('change', () => {
+            const newMode = saveModeToggle.checked ? 'manual' : 'auto';
+            setSaveMode(newMode);
+        });
+    }
+
+    // Кнопка "Сохранить"
+    if (saveBtn) {
+        saveBtn.addEventListener('click', () => {
+            saveCurrentNode();
+        });
+    }
+
+    // Применяем начальное состояние UI
+    updateSaveModeUI();
+}
+
+function setSaveMode(mode) {
+    saveMode = mode;
+    localStorage.setItem(SAVE_MODE_KEY, mode);
+    updateSaveModeUI();
+    console.log('Save mode changed to:', mode);
+
+    // Если переключились на авто и есть несохранённые изменения — сохраняем
+    if (mode === 'auto' && hasUnsavedChanges) {
+        scheduleAutoSave();
+    }
+}
+
+export function getSaveMode() {
+    return saveMode;
+}
+
+function updateSaveModeUI() {
+    // Показываем/скрываем кнопку "Сохранить"
+    if (saveBtn) {
+        saveBtn.style.display = (saveMode === 'manual') ? 'inline-flex' : 'none';
+    }
+
+    // Обновляем toggle
+    if (saveModeToggle) {
+        saveModeToggle.checked = (saveMode === 'manual');
     }
 }
 
@@ -403,16 +467,27 @@ function setupTabListeners() {
 }
 
 // Перенесено из index.html (строки 1463-1469)
+// Модифицировано: поддержка ручного режима
 function scheduleAutoSave() {
-    updateSaveStatus('saving');
     clearTimeout(saveDebounceTimer);
+
+    if (saveMode === 'manual') {
+        // Ручной режим: только помечаем как "не сохранено"
+        hasUnsavedChanges = true;
+        updateSaveStatus('unsaved');
+        return;
+    }
+
+    // Авто режим: сохраняем через debounce
+    updateSaveStatus('saving');
     saveDebounceTimer = setTimeout(() => {
         saveCurrentNode();
     }, 500);
 }
 
 // Перенесено из index.html (строки 1471-1514)
-function saveCurrentNode() {
+// Экспортируется для вызова по Cmd+S
+export function saveCurrentNode() {
     if (!currentEditNode || !isConnected()) {
         updateSaveStatus('error');
         return;
@@ -456,6 +531,7 @@ function saveCurrentNode() {
 }
 
 // Перенесено из index.html (строки 1516-1535)
+// Модифицировано: добавлен статус 'unsaved' для ручного режима
 export function updateSaveStatus(status) {
     if (!saveIndicator || !saveStatus) return;
 
@@ -469,6 +545,11 @@ export function updateSaveStatus(status) {
         case 'saved':
             saveIndicator.classList.add('saved');
             saveStatus.textContent = 'Сохранено ✓';
+            hasUnsavedChanges = false;  // Сбрасываем флаг
+            break;
+        case 'unsaved':
+            saveIndicator.classList.add('unsaved');
+            saveStatus.textContent = 'Не сохранено';
             break;
         case 'error':
             saveIndicator.classList.add('error');
