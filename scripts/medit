@@ -1,0 +1,289 @@
+#!/bin/bash
+#
+# medit - Mermaid Diagram Editor CLI
+#
+# Использование:
+#   medit /path/to/algorithms.yaml           # Открыть редактор
+#   medit /path/to/algorithms.yaml --port 9000  # На порту 9000
+#   medit /path/to/algorithms.yaml --dev     # Dev режим (с Vite hot-reload)
+#   medit /path/to/algorithms.yaml --no-browser # Без авто-открытия браузера
+#   medit --help                             # Справка
+#
+
+set -e
+
+# ═══════════════════════════════════════════════════════════════
+# КОНФИГУРАЦИЯ
+# ═══════════════════════════════════════════════════════════════
+
+# Автоматическое определение пути к проекту (относительно скрипта)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MERMAID_PROJECT="$(dirname "$SCRIPT_DIR")"
+BACKEND_DIR="$MERMAID_PROJECT/backend"
+FRONTEND_DIR="$MERMAID_PROJECT/frontend"
+
+# Цвета для вывода
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[0;33m'
+BLUE='\033[0;34m'
+CYAN='\033[0;36m'
+NC='\033[0m' # No Color
+BOLD='\033[1m'
+
+# ═══════════════════════════════════════════════════════════════
+# ФУНКЦИИ
+# ═══════════════════════════════════════════════════════════════
+
+print_header() {
+    echo -e "${CYAN}${BOLD}"
+    echo "╔═══════════════════════════════════════════════════════════╗"
+    echo "║           🧜 Mermaid Diagram Editor v2                    ║"
+    echo "╚═══════════════════════════════════════════════════════════╝"
+    echo -e "${NC}"
+}
+
+print_help() {
+    print_header
+    echo -e "${BOLD}Использование:${NC}"
+    echo "  medit <путь-к-yaml> [опции]"
+    echo ""
+    echo -e "${BOLD}Примеры:${NC}"
+    echo -e "  ${GREEN}medit ./algorithms.yaml${NC}              # Открыть редактор"
+    echo -e "  ${GREEN}medit ./algorithms.yaml --port 9000${NC}  # На порту 9000"
+    echo -e "  ${GREEN}medit ./algorithms.yaml --dev${NC}        # Dev режим (hot-reload)"
+    echo ""
+    echo -e "${BOLD}Опции:${NC}"
+    echo "  -p, --port <число>    Порт сервера (по умолчанию: авто)"
+    echo "  -d, --dev             Dev режим с Vite hot-reload"
+    echo "  -n, --no-browser      Не открывать браузер автоматически"
+    echo "  -h, --help            Показать эту справку"
+    echo ""
+    echo -e "${BOLD}Горячие клавиши в редакторе:${NC}"
+    echo "  Cmd+F      Поиск по диаграмме"
+    echo "  Escape     Закрыть поиск/sidebar"
+    echo "  Ctrl+колесо    Zoom"
+    echo ""
+}
+
+error() {
+    echo -e "${RED}✗ Ошибка: $1${NC}" >&2
+    exit 1
+}
+
+info() {
+    echo -e "${BLUE}ℹ${NC} $1"
+}
+
+success() {
+    echo -e "${GREEN}✓${NC} $1"
+}
+
+warn() {
+    echo -e "${YELLOW}⚠${NC} $1"
+}
+
+check_dependencies() {
+    # Проверка Python
+    if ! command -v python3 &> /dev/null; then
+        error "Python3 не найден. Установи: brew install python3"
+    fi
+
+    # Проверка npm (только для dev режима)
+    if [ "$DEV_MODE" = true ] && ! command -v npm &> /dev/null; then
+        error "npm не найден (нужен для --dev). Установи: brew install node"
+    fi
+
+    # Проверка проекта
+    if [ ! -d "$BACKEND_DIR" ]; then
+        error "Проект не найден: $MERMAID_PROJECT\nИзмени MERMAID_PROJECT в ~/bin/medit"
+    fi
+}
+
+find_free_port() {
+    local port=${1:-8080}
+    while lsof -Pi :$port -sTCP:LISTEN -t >/dev/null 2>&1; do
+        port=$((port + 1))
+        if [ $port -gt 9999 ]; then
+            error "Не удалось найти свободный порт"
+        fi
+    done
+    echo $port
+}
+
+cleanup() {
+    echo ""
+    info "Завершение..."
+
+    # Убить background процессы
+    if [ -n "$BACKEND_PID" ]; then
+        kill $BACKEND_PID 2>/dev/null || true
+    fi
+    if [ -n "$FRONTEND_PID" ]; then
+        kill $FRONTEND_PID 2>/dev/null || true
+    fi
+
+    success "До свидания! 👋"
+    exit 0
+}
+
+# ═══════════════════════════════════════════════════════════════
+# ПАРСИНГ АРГУМЕНТОВ
+# ═══════════════════════════════════════════════════════════════
+
+YAML_FILE=""
+PORT=""
+DEV_MODE=false
+NO_BROWSER=false
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -h|--help)
+            print_help
+            exit 0
+            ;;
+        -p|--port)
+            PORT="$2"
+            shift 2
+            ;;
+        -d|--dev)
+            DEV_MODE=true
+            shift
+            ;;
+        -n|--no-browser)
+            NO_BROWSER=true
+            shift
+            ;;
+        -*)
+            error "Неизвестная опция: $1\nИспользуй: medit --help"
+            ;;
+        *)
+            if [ -z "$YAML_FILE" ]; then
+                YAML_FILE="$1"
+            else
+                error "Лишний аргумент: $1"
+            fi
+            shift
+            ;;
+    esac
+done
+
+# ═══════════════════════════════════════════════════════════════
+# ВАЛИДАЦИЯ
+# ═══════════════════════════════════════════════════════════════
+
+if [ -z "$YAML_FILE" ]; then
+    print_help
+    error "Укажи путь к YAML файлу"
+fi
+
+# Преобразуем в абсолютный путь
+if [[ "$YAML_FILE" != /* ]]; then
+    YAML_FILE="$(pwd)/$YAML_FILE"
+fi
+
+# Проверяем существование ПЕРЕД нормализацией
+if [ ! -f "$YAML_FILE" ]; then
+    error "Файл не найден: $YAML_FILE"
+fi
+
+# Нормализуем путь (убираем ./ и ../)
+YAML_FILE="$(cd "$(dirname "$YAML_FILE")" && pwd)/$(basename "$YAML_FILE")"
+
+# Проверка расширения
+if [[ "$YAML_FILE" != *.yaml && "$YAML_FILE" != *.yml ]]; then
+    warn "Файл не имеет расширения .yaml/.yml: $YAML_FILE"
+fi
+
+# ═══════════════════════════════════════════════════════════════
+# ЗАПУСК
+# ═══════════════════════════════════════════════════════════════
+
+print_header
+check_dependencies
+
+# Найти свободный порт
+if [ -z "$PORT" ]; then
+    PORT=$(find_free_port 8080)
+fi
+
+# Trap для graceful shutdown
+trap cleanup SIGINT SIGTERM
+
+info "YAML файл: ${BOLD}$YAML_FILE${NC}"
+info "Порт: ${BOLD}$PORT${NC}"
+
+if [ "$DEV_MODE" = true ]; then
+    # ─────────────────────────────────────────────────────────────
+    # DEV MODE: Backend + Vite с hot-reload
+    # ─────────────────────────────────────────────────────────────
+    info "Режим: ${YELLOW}Development (hot-reload)${NC}"
+    echo ""
+
+    # Запускаем backend с --dev флагом
+    info "Запуск backend..."
+    cd "$BACKEND_DIR"
+    python3 server.py --yaml "$YAML_FILE" --port $PORT --dev --no-browser &
+    BACKEND_PID=$!
+
+    sleep 1
+
+    # Запускаем Vite dev server
+    info "Запуск Vite..."
+    cd "$FRONTEND_DIR"
+    npm run dev &
+    FRONTEND_PID=$!
+
+    sleep 2
+
+    # Открываем браузер на Vite порту
+    if [ "$NO_BROWSER" = false ]; then
+        VITE_URL="http://localhost:5173"
+        info "Открываю браузер: $VITE_URL"
+        open "$VITE_URL"
+    fi
+
+    echo ""
+    success "Сервер запущен!"
+    echo -e "  Backend:  ${CYAN}http://127.0.0.1:$PORT${NC}"
+    echo -e "  Frontend: ${CYAN}http://localhost:5173${NC} ${GREEN}← открой эту ссылку${NC}"
+    echo ""
+    echo -e "${YELLOW}Нажми Ctrl+C для остановки${NC}"
+
+else
+    # ─────────────────────────────────────────────────────────────
+    # PRODUCTION MODE: Только backend с собранным frontend
+    # ─────────────────────────────────────────────────────────────
+    info "Режим: ${GREEN}Production${NC}"
+    echo ""
+
+    # Проверка наличия билда
+    if [ ! -f "$FRONTEND_DIR/dist/index.html" ]; then
+        warn "Production билд не найден, собираю..."
+        cd "$FRONTEND_DIR"
+        npm run build
+        echo ""
+    fi
+
+    # Запускаем backend
+    cd "$BACKEND_DIR"
+
+    BROWSER_FLAG=""
+    if [ "$NO_BROWSER" = true ]; then
+        BROWSER_FLAG="--no-browser"
+    fi
+
+    echo ""
+    success "Запуск сервера..."
+    echo -e "  URL: ${CYAN}http://127.0.0.1:$PORT${NC}"
+    echo -e "  YAML: ${BOLD}$(basename "$YAML_FILE")${NC}"
+    echo ""
+    echo -e "${YELLOW}Нажми Ctrl+C для остановки${NC}"
+    echo ""
+
+    # Запускаем в foreground (чтобы видеть логи)
+    python3 server.py --yaml "$YAML_FILE" --port $PORT $BROWSER_FLAG
+fi
+
+# Ждём завершения
+wait
