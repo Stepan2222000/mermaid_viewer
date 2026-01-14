@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 # YAML с сохранением комментариев
 from ruamel.yaml import YAML
 
-# Импорт генератора Mermaid (путь относительно backend/)
+# Импорт генератора Mermaid (из .claude/our/)
 SCRIPT_DIR = Path(__file__).parent
 sys.path.insert(0, str(SCRIPT_DIR.parent / ".claude" / "our"))
 
