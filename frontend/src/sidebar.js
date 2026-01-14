@@ -2,7 +2,7 @@
 // Перенесено из index.html (строки 1299-1541)
 // АДАПТАЦИЯ: modal → sidebar
 
-import { sendSaveNode, sendSaveAlgorithm, isConnected } from './websocket.js';
+import { sendSaveNode, isConnected } from './websocket.js';
 
 // === RESIZE CONSTANTS ===
 const MIN_SIDEBAR_WIDTH = 300;
@@ -222,15 +222,9 @@ export function openSidebar(mermaidId, nodeMapping) {
     restoreSidebarWidth();
 
     // Настраиваем заголовок
-    if (nodeInfo.type === 'algorithm') {
-        sidebarIcon.textContent = '📋';
-        sidebarTitleText.textContent = `${nodeInfo.algorithm} (Algorithm Overview)`;
-        renderAlgorithmEditor(nodeInfo);
-    } else {
-        sidebarIcon.textContent = '📝';
-        sidebarTitleText.textContent = `${nodeInfo.algorithm} / ${nodeInfo.step}`;
-        renderStepEditor(nodeInfo);
-    }
+    sidebarIcon.textContent = '📝';
+    sidebarTitleText.textContent = nodeInfo.step || nodeInfo.path || mermaidId;
+    renderStepEditor(nodeInfo);
 
     updateSaveStatus('idle');
     sidebarEl.classList.add('open');
@@ -371,28 +365,6 @@ function renderStepEditor(nodeInfo) {
     setupTabListeners();
 }
 
-// Перенесено из index.html (строки 1423-1442)
-function renderAlgorithmEditor(nodeInfo) {
-    const data = nodeInfo.data || {};
-
-    sidebarBody.innerHTML = `
-        <div class="sidebar-section">
-            <div class="section-content">
-                <div class="form-group">
-                    <label class="form-label">Title</label>
-                    <input type="text" class="form-input" id="edit-title" value="${escapeHtml(data.title || '')}" placeholder="Название алгоритма">
-                </div>
-                <div class="form-group">
-                    <label class="form-label">Overview</label>
-                    <textarea class="form-input form-textarea" id="edit-overview" placeholder="Описание алгоритма..." spellcheck="false" autocomplete="off" autocorrect="off">${escapeHtml(data.overview || '')}</textarea>
-                </div>
-            </div>
-        </div>
-    `;
-
-    setupEditorListeners();
-}
-
 // Перенесено из index.html (строки 1444-1461)
 function setupEditorListeners() {
     // Слушатели для секций (коллапс)
@@ -493,38 +465,24 @@ export function saveCurrentNode() {
         return;
     }
 
-    const isAlgorithm = currentEditNode.type === 'algorithm';
+    const flowText = document.getElementById('edit-flow')?.value || '';
+    // UI-2: Берём данные из скрытых полей (для табов)
+    const docsText = document.getElementById('edit-docs-data')?.value || '';
 
-    if (isAlgorithm) {
-        const data = {
-            title: document.getElementById('edit-title')?.value || '',
-            overview: document.getElementById('edit-overview')?.value || ''
-        };
+    const data = {
+        title: document.getElementById('edit-title')?.value || '',
+        description: document.getElementById('edit-description-data')?.value || '',
+        task: document.getElementById('edit-task')?.value || '',
+        pack: document.getElementById('edit-pack')?.value || '',
+        type: document.getElementById('edit-type')?.value || 'process',
+        impl: document.getElementById('edit-impl-data')?.value || '',
+        docs: docsText.split('\n').map(s => s.trim()).filter(s => s),
+        flow: flowText.split('\n').map(s => s.trim()).filter(s => s)
+    };
 
-        const success = sendSaveAlgorithm(currentEditNode.algorithm, data);
-        if (!success) {
-            updateSaveStatus('error');
-        }
-    } else {
-        const flowText = document.getElementById('edit-flow')?.value || '';
-        // UI-2: Берём данные из скрытых полей (для табов)
-        const docsText = document.getElementById('edit-docs-data')?.value || '';
-
-        const data = {
-            title: document.getElementById('edit-title')?.value || '',
-            description: document.getElementById('edit-description-data')?.value || '',
-            task: document.getElementById('edit-task')?.value || '',
-            pack: document.getElementById('edit-pack')?.value || '',
-            type: document.getElementById('edit-type')?.value || 'process',
-            impl: document.getElementById('edit-impl-data')?.value || '',
-            docs: docsText.split('\n').map(s => s.trim()).filter(s => s),
-            flow: flowText.split('\n').map(s => s.trim()).filter(s => s)
-        };
-
-        const success = sendSaveNode(currentEditNode.algorithm, currentEditNode.step, data);
-        if (!success) {
-            updateSaveStatus('error');
-        }
+    const success = sendSaveNode(currentEditNode.algorithm, currentEditNode.step, data);
+    if (!success) {
+        updateSaveStatus('error');
     }
 
     console.log('Save request sent');

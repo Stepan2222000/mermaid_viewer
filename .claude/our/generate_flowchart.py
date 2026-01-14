@@ -134,127 +134,16 @@ def load_yaml() -> dict:
         return yaml.safe_load(f)
 
 
-def is_flat_structure(data: dict) -> bool:
-    """Определить формат YAML: плоский (steps:) или иерархический (algorithms:).
-
-    Плоский формат (НОВЫЙ):
-        steps:
-          orchestrator-start: {...}
-          kb-check-start: {...}
-
-    Иерархический формат (СТАРЫЙ):
-        algorithms:
-          orchestrator:
-            steps:
-              start: {...}
-    """
-    # Если есть steps на верхнем уровне — это новый формат
-    if 'steps' in data and isinstance(data.get('steps'), dict):
-        # Проверяем что это не пустой steps внутри algorithms
-        if 'algorithms' in data:
-            # Оба есть — приоритет новому формату
-            return True
-        return True
-    return False
-
-
-def normalize_to_flat(data: dict) -> dict:
-    """Нормализовать данные к плоской структуре.
-
-    Если данные уже в плоском формате — возвращаем как есть.
-    Если в иерархическом — конвертируем на лету.
-
-    Returns:
-        Dict с полем 'steps' в плоском формате
-    """
-    if is_flat_structure(data):
-        return data
-
-    # Конвертируем из иерархического формата
-    algorithms = data.get('algorithms', {})
-    flat_steps = {}
-
-    for alg_name, alg_data in algorithms.items():
-        if not isinstance(alg_data, dict) or 'steps' not in alg_data:
-            continue
-
-        for step_name, step_data in alg_data['steps'].items():
-            # Новое имя: algorithm-step
-            new_name = f"{alg_name}-{step_name}"
-            new_step = dict(step_data)
-
-            # Конвертируем flow ссылки
-            if 'flow' in new_step:
-                new_flow = []
-                for flow_item in new_step['flow']:
-                    if isinstance(flow_item, str):
-                        new_flow.append(_convert_flow_ref(flow_item, alg_name))
-                    elif isinstance(flow_item, dict):
-                        new_item = {}
-                        for key, value in flow_item.items():
-                            new_key = _convert_flow_ref(key, alg_name)
-                            new_item[new_key] = value
-                        new_flow.append(new_item)
-                    else:
-                        new_flow.append(flow_item)
-                new_step['flow'] = new_flow
-
-            # Сохраняем оригинальное имя алгоритма для маркеров @alg:
-            new_step['_original_alg'] = alg_name
-            new_step['_original_step'] = step_name
-
-            flat_steps[new_name] = new_step
-
-    # Собираем результат
-    result = {}
-    if 'meta' in data:
-        result['meta'] = data['meta']
-    if 'principles' in data:
-        result['principles'] = data['principles']
-    result['steps'] = flat_steps
-    if 'docs' in data:
-        result['docs'] = data['docs']
-
-    return result
-
-
-def _convert_flow_ref(ref: str, current_algorithm: str) -> str:
-    """Конвертировать ссылку flow из старого формата в новый.
-
-    orchestrator/start → orchestrator-start
-    init-session → {current_algorithm}-init-session
-    """
-    if "/" in ref:
-        # Кросс-ссылка: algorithm/step → algorithm-step
-        alg_name, step_name = ref.split("/", 1)
-        return f"{alg_name}-{step_name}"
-    else:
-        # Локальная ссылка → current_algorithm-step
-        return f"{current_algorithm}-{ref}"
-
-
-def make_node_id(algorithm_or_step_id: str, step: str = None) -> str:
-    """Создать уникальный ID узла.
-
-    Поддерживает два формата вызова:
-    - make_node_id("orchestrator-start") — плоская структура
-    - make_node_id("orchestrator", "start") — иерархическая структура (для backend)
+def make_node_id(step_id: str) -> str:
+    """Создать уникальный ID узла из имени шага.
 
     Args:
-        algorithm_or_step_id: Полное имя шага ИЛИ имя алгоритма (если step указан)
-        step: Имя шага внутри алгоритма (опционально)
+        step_id: Полное имя шага (например "orchestrator-start")
 
     Returns:
         ID узла в верхнем регистре с _ вместо - (например "ORCHESTRATOR_START")
     """
-    if step is not None:
-        # Иерархический формат: make_node_id("orchestrator", "start")
-        full_id = f"{algorithm_or_step_id}-{step}"
-    else:
-        # Плоский формат: make_node_id("orchestrator-start")
-        full_id = algorithm_or_step_id
-
-    return full_id.upper().replace('-', '_')
+    return step_id.upper().replace('-', '_')
 
 
 def escape_mermaid_text(text: str) -> str:
@@ -635,7 +524,7 @@ def generate_mermaid(data: dict, show_all: bool = False, wave_filter: Optional[i
         pack_filter: Если указано, показывать только шаги с pack="pack-name"
     """
     # Нормализуем к плоской структуре
-    normalized = normalize_to_flat(data)
+    normalized = data  # Плоский формат
     all_steps = normalized.get("steps", {})
 
     # wrappingWidth: ширина текста до переноса (default 200)
@@ -1073,7 +962,7 @@ def render_code_detail_file(yaml_path: Path, output_path: Path) -> Tuple[bool, b
         f.write(mermaid_code)
 
     # Статистика (как в основном режиме)
-    normalized = normalize_to_flat(data)
+    normalized = data  # Плоский формат
     all_steps = normalized.get("steps", {})
     visible_steps = {
         name: step for name, step in all_steps.items()
@@ -1242,7 +1131,7 @@ def build_connectivity_graph(data: dict) -> Tuple[Dict[str, Set[str]], Dict[str,
         - entry_point: ID точки входа (первый start узел)
     """
     # Нормализуем к плоской структуре
-    normalized = normalize_to_flat(data)
+    normalized = data  # Плоский формат
     steps = normalized.get('steps', {})
 
     graph: Dict[str, Set[str]] = defaultdict(set)
@@ -1329,7 +1218,7 @@ def analyze_connectivity(data: dict, include_hidden: bool = False) -> dict:
         }
     """
     # Нормализуем к плоской структуре
-    normalized = normalize_to_flat(data)
+    normalized = data  # Плоский формат
     all_steps = normalized.get('steps', {})
 
     # Фильтрация: по умолчанию исключаем hidden
@@ -1411,7 +1300,7 @@ def filter_steps(data: dict, include_hidden: bool = False) -> dict:
     Returns:
         Отфильтрованный dict шагов (плоская структура)
     """
-    normalized = normalize_to_flat(data)
+    normalized = data  # Плоский формат
     all_steps = normalized.get('steps', {})
 
     if include_hidden:
@@ -1960,7 +1849,7 @@ def main():
         f.write(mermaid_code)
 
     # Расширенная статистика (работает с плоской структурой)
-    normalized = normalize_to_flat(data)
+    normalized = data  # Плоский формат
     all_steps = normalized.get("steps", {})
 
     # Подсчёт по модулям (первая часть имени шага)

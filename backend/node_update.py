@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Обновление узлов: функции для изменения данных step и algorithm в YAML.
+Обновление узлов: функции для изменения данных step в YAML.
 
-Поддерживает два формата YAML:
-- Иерархический: algorithms.orchestrator.steps.start
-- Плоский: steps.orchestrator-start
+Поддерживает только плоский формат YAML:
+   steps:
+     orchestrator-start: {...}
 """
 
 from typing import Dict
@@ -12,8 +12,6 @@ from typing import Dict
 # YAML с сохранением комментариев
 from ruamel.yaml.scalarstring import LiteralScalarString
 
-# Импортируем функцию детекции формата
-from yaml_ops import is_flat_structure
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -23,10 +21,8 @@ from yaml_ops import is_flat_structure
 def update_step_data(algorithm: str, step: str, data: Dict) -> bool:
     """Обновить данные шага в YAML.
 
-    Автоматически определяет формат YAML.
-
-    Для плоского формата: algorithm пустой, step содержит полное имя (orchestrator-start)
-    Для иерархического: algorithm и step раздельно (orchestrator, start)
+    Плоский формат: step содержит полное имя (orchestrator-start)
+    Параметр algorithm игнорируется (для совместимости API).
     """
     import config
     yaml_data = config.yaml_data
@@ -34,23 +30,11 @@ def update_step_data(algorithm: str, step: str, data: Dict) -> bool:
     if not yaml_data:
         return False
 
-    # Определяем формат и получаем step_data
-    if is_flat_structure(yaml_data):
-        # Плоский формат: step содержит полное имя
-        steps = yaml_data.get('steps', {})
-        if step not in steps:
-            return False
-        step_data = steps[step]
-    else:
-        # Иерархический формат
-        if 'algorithms' not in yaml_data:
-            return False
-        if algorithm not in yaml_data['algorithms']:
-            return False
-        algo_data = yaml_data['algorithms'][algorithm]
-        if 'steps' not in algo_data or step not in algo_data['steps']:
-            return False
-        step_data = algo_data['steps'][step]
+    # Плоский формат: step содержит полное имя
+    steps = yaml_data.get('steps', {})
+    if step not in steps:
+        return False
+    step_data = steps[step]
 
     # Обновляем поля
     if 'title' in data:
@@ -109,41 +93,5 @@ def update_step_data(algorithm: str, step: str, data: Dict) -> bool:
             else:
                 flow_list.append(item)
         step_data['flow'] = flow_list
-
-    return True
-
-
-def update_algorithm_data(algorithm: str, data: Dict) -> bool:
-    """Обновить данные алгоритма (overview) в YAML.
-
-    В плоском формате overview узлов нет — функция вернёт False.
-    """
-    import config
-    yaml_data = config.yaml_data
-
-    if not yaml_data:
-        return False
-
-    # В плоском формате нет overview узлов
-    if is_flat_structure(yaml_data):
-        return False
-
-    if 'algorithms' not in yaml_data:
-        return False
-
-    if algorithm not in yaml_data['algorithms']:
-        return False
-
-    algo_data = yaml_data['algorithms'][algorithm]
-
-    if 'title' in data:
-        algo_data['title'] = data['title']
-
-    if 'overview' in data:
-        overview = data['overview']
-        if overview and '\n' in overview:
-            algo_data['overview'] = LiteralScalarString(overview)
-        else:
-            algo_data['overview'] = overview
 
     return True

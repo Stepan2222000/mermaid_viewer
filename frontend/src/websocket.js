@@ -87,7 +87,6 @@ function handleWebSocketMessage(data) {
 
         case 'file_changed':
         case 'node_saved':
-        case 'algorithm_saved':
             if (onDiagramUpdate) {
                 onDiagramUpdate(data.mermaid, data.mapping, data.type);
             }
@@ -118,20 +117,6 @@ export function sendSaveNode(algorithm, step, nodeData) {
         algorithm: algorithm,
         step: step,
         data: nodeData
-    }));
-    return true;
-}
-
-export function sendSaveAlgorithm(algorithm, algoData) {
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
-        console.error('WebSocket not connected');
-        return false;
-    }
-
-    ws.send(JSON.stringify({
-        type: 'save_algorithm',
-        algorithm: algorithm,
-        data: algoData
     }));
     return true;
 }

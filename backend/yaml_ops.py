@@ -2,15 +2,7 @@
 """
 YAML операции: загрузка, сохранение, генерация маппинга.
 
-Поддерживает два формата YAML:
-
-1. Иерархический (старый):
-   algorithms:
-     orchestrator:
-       steps:
-         start: {...}
-
-2. Плоский (новый):
+Поддерживает плоский формат YAML:
    steps:
      orchestrator-start: {...}
 """
@@ -19,22 +11,6 @@ from typing import Dict, Any
 
 # Импортируем глобальные переменные из config
 from config import yaml_handler, yaml_path, yaml_data, generate_mermaid, make_node_id
-
-
-# ═══════════════════════════════════════════════════════════════
-# ДЕТЕКЦИЯ ФОРМАТА YAML
-# ═══════════════════════════════════════════════════════════════
-
-def is_flat_structure(yaml_data: dict) -> bool:
-    """Определить формат YAML: плоский (steps:) или иерархический (algorithms:).
-
-    Плоский формат: steps: на верхнем уровне, без algorithms:
-    Иерархический формат: algorithms: содержит вложенные steps:
-    """
-    if not yaml_data:
-        return False
-    # Если есть steps на верхнем уровне и нет algorithms — это плоский формат
-    return 'steps' in yaml_data and 'algorithms' not in yaml_data
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -63,7 +39,7 @@ def save_yaml_file() -> None:
 def generate_mapping() -> Dict[str, Any]:
     """Генерировать маппинг Mermaid ID → данные узла.
 
-    Автоматически определяет формат YAML и генерирует маппинг.
+    Работает только с плоским форматом YAML (steps: на верхнем уровне).
     """
     import config
     yaml_data = config.yaml_data
@@ -71,13 +47,7 @@ def generate_mapping() -> Dict[str, Any]:
     if not yaml_data:
         return {}
 
-    # Определяем формат и делегируем соответствующей функции
-    if is_flat_structure(yaml_data):
-        return _generate_mapping_flat(yaml_data)
-    elif 'algorithms' in yaml_data:
-        return _generate_mapping_hierarchical(yaml_data)
-    else:
-        return {}
+    return _generate_mapping_flat(yaml_data)
 
 
 def _generate_mapping_flat(yaml_data: dict) -> Dict[str, Any]:
@@ -114,60 +84,6 @@ def _generate_mapping_flat(yaml_data: dict) -> Dict[str, Any]:
                 'flow': flow_list,
             }
         }
-
-    return mapping
-
-
-def _generate_mapping_hierarchical(yaml_data: dict) -> Dict[str, Any]:
-    """Генерация маппинга для ИЕРАРХИЧЕСКОГО формата (algorithms: → steps:)."""
-    mapping = {}
-    algorithms = yaml_data.get('algorithms', {})
-
-    for algo_name, algo_data in algorithms.items():
-        if algo_data is None:
-            continue
-
-        # Overview узел алгоритма
-        overview_id = make_node_id(algo_name, 'OVERVIEW')
-        mapping[overview_id] = {
-            'type': 'algorithm',
-            'algorithm': algo_name,
-            'path': algo_name,
-            'data': {
-                'title': algo_data.get('title', ''),
-                'overview': str(algo_data.get('overview', '')) if algo_data.get('overview') else '',
-            }
-        }
-
-        # Step узлы
-        steps = algo_data.get('steps', {})
-        if steps:
-            for step_name, step_data in steps.items():
-                if step_data is None:
-                    continue
-
-                node_id = make_node_id(algo_name, step_name)
-
-                # Преобразуем flow и docs
-                flow_list = _convert_flow_to_list(step_data.get('flow', []))
-                docs_list = _convert_docs_to_list(step_data.get('docs', []))
-
-                mapping[node_id] = {
-                    'type': 'step',
-                    'algorithm': algo_name,
-                    'step': step_name,
-                    'path': f'{algo_name}/{step_name}',
-                    'data': {
-                        'title': step_data.get('title', ''),
-                        'description': str(step_data.get('description', '')) if step_data.get('description') else '',
-                        'task': step_data.get('task', ''),
-                        'pack': step_data.get('pack', ''),
-                        'type': step_data.get('type', 'process'),
-                        'impl': str(step_data.get('impl', '')) if step_data.get('impl') else '',
-                        'docs': docs_list,
-                        'flow': flow_list,
-                    }
-                }
 
     return mapping
 

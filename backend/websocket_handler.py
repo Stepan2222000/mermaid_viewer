@@ -18,7 +18,7 @@ def setup_websocket(app):
         """WebSocket для двусторонней синхронизации"""
         import config
         from yaml_ops import get_diagram_data, save_yaml_file, load_yaml_file
-        from node_update import update_step_data, update_algorithm_data
+        from node_update import update_step_data
 
         await websocket.accept()
         config.connected_clients.add(websocket)
@@ -65,31 +65,6 @@ def setup_websocket(app):
                         await websocket.send_json({
                             'type': 'error',
                             'message': f'Узел {algorithm}/{step} не найден'
-                        })
-
-                elif msg_type == 'save_algorithm':
-                    algorithm = data.get('algorithm')
-                    algo_data = data.get('data', {})
-
-                    if update_algorithm_data(algorithm, algo_data):
-                        save_yaml_file()
-                        diagram_data = get_diagram_data()
-
-                        message = {
-                            'type': 'algorithm_saved',
-                            'path': algorithm,
-                            'mermaid': diagram_data['mermaid'],
-                            'mapping': diagram_data['mapping']
-                        }
-                        for client in config.connected_clients:
-                            try:
-                                await client.send_json(message)
-                            except:
-                                pass
-                    else:
-                        await websocket.send_json({
-                            'type': 'error',
-                            'message': f'Алгоритм {algorithm} не найден'
                         })
 
                 elif msg_type == 'ping':
