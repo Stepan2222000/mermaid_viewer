@@ -28,8 +28,19 @@ import {
 
 import {
     connectWebSocket,
-    setCallbacks
+    setCallbacks,
+    sendSetWaves
 } from './websocket.js';
+
+import {
+    initWavesPanel,
+    setOnWavesChange,
+    updateWavesList,
+    getExpandedWaves,
+    setExpandedWaves,
+    addExpandedWave,
+    hasSavedExpandedState
+} from './waves-panel.js';
 
 import {
     initSidebar,
@@ -97,6 +108,15 @@ const sidebarResizeHandle = document.getElementById('sidebarResizeHandle');
 const saveModeToggle = document.getElementById('saveModeToggle');
 const saveBtn = document.getElementById('saveBtn');
 
+// Waves panel (НОВОЕ: панель выбора волн)
+const wavesPanel = document.getElementById('wavesPanel');
+const wavesPanelBody = document.getElementById('wavesPanelBody');
+const wavesPanelClose = document.getElementById('wavesPanelClose');
+const wavesSelectAll = document.getElementById('wavesSelectAll');
+const wavesSelectNone = document.getElementById('wavesSelectNone');
+const wavesSelectDefault = document.getElementById('wavesSelectDefault');
+const wavesBtn = document.getElementById('wavesBtn');
+
 // === УТИЛИТЫ ===
 // Перенесено из index.html (строки 1543-1558)
 function showToast(message, type = 'info') {
@@ -128,9 +148,35 @@ function showLoading(show) {
         saveBtnEl: saveBtn              // НОВОЕ: кнопка ручного сохранения
     });
 
+    // Инициализация панели волн (НОВОЕ: Wave Focus View)
+    initWavesPanel({
+        panel: wavesPanel,
+        body: wavesPanelBody,
+        closeBtn: wavesPanelClose,
+        selectAllBtn: wavesSelectAll,
+        selectNoneBtn: wavesSelectNone,
+        selectDefaultBtn: wavesSelectDefault,
+        toggleBtn: wavesBtn
+    });
+
+    // При изменении выбора волн — отправляем на сервер
+    setOnWavesChange((expandedList) => {
+        console.log('Waves changed:', expandedList);
+        showLoading(true);
+        sendSetWaves(expandedList);
+    });
+
     // Callback для клика на узлы диаграммы
     // ИЗМЕНЕНО: single-click открывает sidebar (было dblclick → modal)
     setOnNodeClick((mermaidId) => {
+        // Проверяем, это collapsed узел волны?
+        if (mermaidId.startsWith('COLLAPSED_WAVE_')) {
+            // Извлекаем номер волны: COLLAPSED_WAVE_7 → 7
+            const waveNum = parseInt(mermaidId.replace('COLLAPSED_WAVE_', ''), 10);
+            console.log('Clicked collapsed wave:', waveNum);
+            addExpandedWave(waveNum);
+            return;
+        }
         openSidebar(mermaidId, nodeMapping);
     });
 
@@ -218,23 +264,38 @@ function showLoading(show) {
 
     // === НАСТРОЙКА WEBSOCKET CALLBACKS ===
     setCallbacks({
-        onInitial: async (code, mapping) => {
+        onInitial: async (code, mapping, waves, expanded) => {
             console.log('Received initial data from server');
             mermaidCode = code;
             nodeMapping = mapping;
             updateNodeMapping(mapping); // Для toggle sidebar
 
-            try {
-                await renderDiagramFromServer(mermaid, mermaidCode, diagramContainer, nodeMapping);
-                showLoading(false);
-                showToast('Диаграмма загружена', 'success');
-            } catch (error) {
-                console.error('Render error:', error);
-                showToast('Ошибка рендеринга: ' + error.message, 'error');
-                showLoading(false);
+            // Обновляем список волн в панели
+            if (waves) {
+                updateWavesList(waves);
+            }
+
+            // Если есть сохранённое состояние expanded — отправляем запрос на фильтрацию
+            const savedExpanded = getExpandedWaves();
+            if (savedExpanded && savedExpanded.length > 0) {
+                console.log('Applying saved wave filter:', savedExpanded);
+                // Отправляем запрос на filtered диаграмму
+                sendSetWaves(savedExpanded);
+                // Диаграмма будет обновлена через onUpdate когда сервер ответит
+            } else {
+                // Показываем полную диаграмму
+                try {
+                    await renderDiagramFromServer(mermaid, mermaidCode, diagramContainer, nodeMapping);
+                    showLoading(false);
+                    showToast('Диаграмма загружена', 'success');
+                } catch (error) {
+                    console.error('Render error:', error);
+                    showToast('Ошибка рендеринга: ' + error.message, 'error');
+                    showLoading(false);
+                }
             }
         },
-        onUpdate: async (code, mapping, type) => {
+        onUpdate: async (code, mapping, type, waves, expanded) => {
             console.log('BUG-2 v3: Diagram update:', type);
 
             // === ЗАЩИТА 1: Блокировка параллельных rerenderов ===
@@ -272,6 +333,17 @@ function showLoading(show) {
                 console.log('BUG-2 v3: Set lastSaveTime BEFORE rerender:', lastSaveTime);
             }
 
+            // НОВОЕ: Обновляем список волн если пришёл
+            if (waves) {
+                updateWavesList(waves);
+            }
+
+            // НОВОЕ: Синхронизируем expanded состояние если пришло с сервера
+            // (только для diagram_filtered чтобы не перезаписывать локальное состояние при других типах)
+            if (type === 'diagram_filtered' && expanded) {
+                setExpandedWaves(expanded);
+            }
+
             // Обновляем глобальное состояние
             mermaidCode = code;
             nodeMapping = mapping;
@@ -290,8 +362,14 @@ function showLoading(show) {
                 if (type === 'node_saved' || type === 'algorithm_saved') {
                     notifySaved();
                 }
+
+                // НОВОЕ: Скрываем loading после diagram_filtered
+                if (type === 'diagram_filtered') {
+                    showLoading(false);
+                }
             } catch (error) {
                 console.error('Re-render error:', error);
+                showLoading(false);
             } finally {
                 // Снимаем блокировку в любом случае
                 rerenderInProgress = false;

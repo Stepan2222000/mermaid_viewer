@@ -265,7 +265,8 @@ export function setupPanZoom(diagramContainer, zoomIndicatorEl = null, skipIniti
         maxZoom: 100,
         zoomScaleSensitivity: 0.3,
         mouseWheelZoomEnabled: false,
-        preventMouseEventsDefault: true,
+        preventMouseEventsDefault: false,  // ИСПРАВЛЕНО: false для поддержки кликов на узлы
+        dblClickZoomEnabled: false,  // Отключаем dblclick zoom чтобы не мешал
         onZoom: () => updateZoomIndicator(zoomIndicatorEl),
         onPan: () => updateZoomIndicator(zoomIndicatorEl)
     });
@@ -315,21 +316,44 @@ export function setupPanZoom(diagramContainer, zoomIndicatorEl = null, skipIniti
 // === ОБРАБОТЧИКИ КЛИКОВ НА УЗЛАХ ===
 // Перенесено из index.html (строки 1268-1297)
 // ИЗМЕНЕНИЕ: dblclick → click (по требованию пользователя)
+// ИСПРАВЛЕНИЕ: Добавлена поддержка COLLAPSED_WAVE_N узлов для Wave Focus View
 export function setupNodeClickHandlers(diagramContainer, nodeMapping) {
     const svgElement = diagramContainer.querySelector('svg');
     if (!svgElement) return;
 
     // Находим все узлы
     const nodes = svgElement.querySelectorAll('g.node');
+    let collapsedCount = 0;
+    let editableCount = 0;
+
     nodes.forEach(node => {
         // Извлекаем Mermaid ID из id элемента
-        // Формат: "flowchart-ALGORITHM_STEP-0"
+        // Формат: "flowchart-ALGORITHM_STEP-0" или "flowchart-COLLAPSED_WAVE_7-0"
         const fullId = node.id || '';
         const mermaidId = fullId.replace(/^flowchart-/, '').replace(/-\d+$/, '');
 
+        // НОВОЕ: Обработка collapsed узлов волн (Wave Focus View)
+        // Collapsed узлы НЕ в nodeMapping, но имеют ID вида COLLAPSED_WAVE_N
+        if (mermaidId && mermaidId.startsWith('COLLAPSED_')) {
+            node.classList.add('node-collapsed');
+            node.dataset.mermaidId = mermaidId;
+            collapsedCount++;
+
+            node.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (onNodeClick) {
+                    onNodeClick(mermaidId);
+                }
+            });
+            return; // Пропускаем обычную логику для этого узла
+        }
+
+        // Обычные узлы из nodeMapping
         if (mermaidId && nodeMapping[mermaidId]) {
             node.classList.add('node-editable');
             node.dataset.mermaidId = mermaidId;
+            editableCount++;
 
             // ИЗМЕНЕНО: Single-click для редактирования (было dblclick)
             node.addEventListener('click', (e) => {
@@ -342,7 +366,7 @@ export function setupNodeClickHandlers(diagramContainer, nodeMapping) {
         }
     });
 
-    console.log('Node click handlers set up for', Object.keys(nodeMapping).length, 'nodes');
+    console.log('Node click handlers set up for', editableCount, 'editable nodes,', collapsedCount, 'collapsed nodes');
 }
 
 // === ZOOM CONTROLS ===

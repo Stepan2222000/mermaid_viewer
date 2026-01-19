@@ -76,7 +76,8 @@ function handleWebSocketMessage(data) {
         case 'initial':
             if (data.success) {
                 if (onInitialData) {
-                    onInitialData(data.mermaid, data.mapping);
+                    // Передаём waves и expanded для панели волн
+                    onInitialData(data.mermaid, data.mapping, data.waves, data.expanded);
                 }
             } else {
                 if (onError) {
@@ -85,10 +86,12 @@ function handleWebSocketMessage(data) {
             }
             break;
 
+        case 'diagram_filtered':
         case 'file_changed':
         case 'node_saved':
             if (onDiagramUpdate) {
-                onDiagramUpdate(data.mermaid, data.mapping, data.type);
+                // Передаём waves и expanded для обновления панели волн
+                onDiagramUpdate(data.mermaid, data.mapping, data.type, data.waves, data.expanded);
             }
             break;
 
@@ -117,6 +120,23 @@ export function sendSaveNode(algorithm, step, nodeData) {
         algorithm: algorithm,
         step: step,
         data: nodeData
+    }));
+    return true;
+}
+
+/**
+ * Отправить запрос на изменение expanded волн
+ * @param {number[]|null} waves - Список expanded волн или null для всех
+ */
+export function sendSetWaves(waves) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+        console.error('WebSocket not connected');
+        return false;
+    }
+
+    ws.send(JSON.stringify({
+        type: 'set_waves',
+        waves: waves
     }));
     return true;
 }

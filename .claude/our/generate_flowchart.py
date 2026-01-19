@@ -217,6 +217,286 @@ def parse_task(task: str) -> Tuple[Optional[int], Optional[int]]:
         return None, None
 
 
+# ═══════════════════════════════════════════════════════════════
+# WAVE FOCUS VIEW — COLLAPSED УЗЛЫ ПО ВОЛНАМ
+# ═══════════════════════════════════════════════════════════════
+
+def group_steps_by_wave(steps: dict) -> Dict[int, List[str]]:
+    """Группировка шагов по номеру волны из поля task.
+
+    Args:
+        steps: Словарь шагов из YAML
+
+    Returns:
+        Dict[wave_number, List[step_name]]
+        Например: {7: ['orchestrator-start', ...], 6: ['kb-check-start', ...]}
+    """
+    waves: Dict[int, List[str]] = defaultdict(list)
+
+    for step_name, step_data in steps.items():
+        if step_data is None:
+            continue
+
+        task = step_data.get('task', '')
+        if not task or '.' not in str(task):
+            continue
+
+        try:
+            wave_num = int(str(task).split('.')[0])
+            waves[wave_num].append(step_name)
+        except (ValueError, IndexError):
+            continue
+
+    return dict(waves)
+
+
+def get_wave_for_step(step_data: dict) -> Optional[int]:
+    """Определить номер волны для шага.
+
+    Args:
+        step_data: Данные шага
+
+    Returns:
+        Номер волны или None
+    """
+    if step_data is None:
+        return None
+
+    task = step_data.get('task', '')
+    if not task or '.' not in str(task):
+        return None
+
+    try:
+        return int(str(task).split('.')[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def create_collapsed_wave_node(wave_num: int, step_count: int) -> Tuple[str, str]:
+    """Создать collapsed узел для волны.
+
+    Args:
+        wave_num: Номер волны
+        step_count: Количество узлов в волне
+
+    Returns:
+        (node_id, node_definition)
+    """
+    node_id = f"COLLAPSED_WAVE_{wave_num}"
+    emoji = WAVE_EMOJIS.get(wave_num, WAVE_EMOJI_FALLBACK)
+    node_text = f"{emoji} Волна {wave_num} ({step_count})"
+    node_def = f'{node_id}(["{node_text}"])'
+
+    return node_id, node_def
+
+
+def parse_flow_item(item) -> Tuple[Optional[str], str]:
+    """Распарсить элемент flow.
+
+    Returns:
+        (target_step, label)
+    """
+    if isinstance(item, dict):
+        target_step = list(item.keys())[0]
+        label_data = list(item.values())[0]
+        if isinstance(label_data, str):
+            label = label_data
+        elif isinstance(label_data, dict):
+            label = label_data.get('label', '')
+        else:
+            label = ''
+        return target_step, label
+    else:
+        return str(item), ''
+
+
+def generate_mermaid_with_collapsed_waves(
+    steps: dict,
+    expanded_waves: List[int],
+    show_all: bool = False
+) -> str:
+    """Генерировать Mermaid с collapsed узлами для невыбранных волн.
+
+    Args:
+        steps: Словарь всех шагов
+        expanded_waves: Список волн для полного отображения [6, 7]
+        show_all: Показывать hidden узлы
+
+    Returns:
+        Mermaid код
+    """
+    lines: List[str] = []
+    lines.append("# FLOWCHART — Wave Focus View")
+    lines.append("")
+    lines.append("```mermaid")
+    lines.append("%%{init: {'flowchart': {'wrappingWidth': 530, 'padding': 25}} }%%")
+    lines.append("flowchart TD")
+    lines.append("")
+
+    # Фильтруем hidden если нужно
+    if show_all:
+        filtered_steps = steps
+    else:
+        filtered_steps = {
+            name: data for name, data in steps.items()
+            if data is not None and not data.get('hidden', False)
+        }
+
+    # 1. Группируем шаги по волнам
+    waves = group_steps_by_wave(filtered_steps)
+
+    # 2. Создаём маппинг step → wave
+    step_to_wave: Dict[str, int] = {}
+    for wave_num, step_list in waves.items():
+        for step_name in step_list:
+            step_to_wave[step_name] = wave_num
+
+    # 3. Создаём маппинг wave → collapsed_node_id для невыбранных волн
+    collapsed_ids: Dict[int, str] = {}
+    for wave_num in waves.keys():
+        if wave_num not in expanded_waves:
+            node_id, _ = create_collapsed_wave_node(wave_num, len(waves[wave_num]))
+            collapsed_ids[wave_num] = node_id
+
+    # 4. Собираем типы узлов для стилей
+    node_types: Dict[str, List[str]] = defaultdict(list)
+
+    # 5. Рендерим EXPANDED волны (все узлы)
+    for wave_num in sorted(expanded_waves, reverse=True):  # Сначала старшие волны
+        if wave_num not in waves:
+            continue
+
+        step_list = waves[wave_num]
+        emoji = WAVE_EMOJIS.get(wave_num, WAVE_EMOJI_FALLBACK)
+        lines.append(f"    %% === ВОЛНА {wave_num} {emoji} (expanded, {len(step_list)} узлов) ===")
+        lines.append("")
+
+        for step_name in step_list:
+            step_data = filtered_steps.get(step_name, {})
+            if step_data is None:
+                continue
+
+            node_id = make_node_id(step_name)
+            node_type = step_data.get('type', 'process')
+
+            # Для маркеров @alg: используем имена
+            orig_alg = step_data.get('_algorithm', '')
+            if not orig_alg and '-' in step_name:
+                parts = step_name.split('-', 1)
+                orig_alg = parts[0]
+            orig_step = step_name.split('-', 1)[1] if '-' in step_name else step_name
+
+            node_text = format_node_text(step_data, orig_alg, orig_step)
+            node_text = escape_mermaid_text(node_text)
+
+            shape_template, _ = NODE_SHAPES.get(node_type, NODE_SHAPES["process"])
+            node_def = f"{node_id}{shape_template.format(text=node_text)}"
+
+            lines.append(f"    {node_def}")
+            node_types[node_type].append(node_id)
+
+        lines.append("")
+
+    # 6. Рендерим COLLAPSED волны (по одному узлу)
+    if collapsed_ids:
+        lines.append(f"    %% === COLLAPSED WAVES ===")
+        lines.append("")
+
+        for wave_num in sorted(collapsed_ids.keys(), reverse=True):
+            node_id, node_def = create_collapsed_wave_node(wave_num, len(waves[wave_num]))
+            lines.append(f"    {node_def}")
+            node_types["collapsed"].append(node_id)
+
+        lines.append("")
+
+    # 7. Рендерим связи
+    lines.append(f"    %% === СВЯЗИ ===")
+    lines.append("")
+
+    rendered_edges: Set[Tuple[str, str]] = set()  # Для дедупликации
+
+    for step_name, step_data in filtered_steps.items():
+        if step_data is None:
+            continue
+
+        from_wave = step_to_wave.get(step_name)
+        if from_wave is None:
+            continue
+
+        flow = step_data.get('flow', [])
+        if not flow:
+            continue
+
+        # Определяем ID источника
+        if from_wave in expanded_waves:
+            from_id = make_node_id(step_name)
+        else:
+            from_id = collapsed_ids.get(from_wave)
+            if not from_id:
+                continue
+
+        for item in flow:
+            target_step, label = parse_flow_item(item)
+            if not target_step or target_step not in filtered_steps:
+                continue
+
+            to_wave = step_to_wave.get(target_step)
+            if to_wave is None:
+                continue
+
+            # Определяем ID цели
+            if to_wave in expanded_waves:
+                to_id = make_node_id(target_step)
+            else:
+                to_id = collapsed_ids.get(to_wave)
+                if not to_id:
+                    continue
+
+            # Пропускаем самоссылки
+            if from_id == to_id:
+                continue
+
+            # Дедупликация collapsed→collapsed
+            edge_key = (from_id, to_id)
+            if edge_key in rendered_edges:
+                continue
+            rendered_edges.add(edge_key)
+
+            # Рендерим связь
+            if label:
+                label = escape_mermaid_text(label)
+                lines.append(f'    {from_id} -->|"{label}"| {to_id}')
+            else:
+                lines.append(f"    {from_id} --> {to_id}")
+
+    lines.append("")
+
+    # 8. Стили
+    lines.append(f"    %% === СТИЛИ ===")
+    lines.append("")
+
+    # Добавляем стиль для collapsed
+    styles = dict(DEFAULT_STYLES)
+    styles["collapsed"] = "fill:#1e3a5f,color:#90cdf4,stroke:#4299e1,stroke-width:2px,stroke-dasharray:5 5"
+
+    for style_name, style_value in styles.items():
+        class_name = f"{style_name}Node"
+        lines.append(f"    classDef {class_name} {style_value}")
+
+    lines.append("")
+
+    for type_name, node_ids in node_types.items():
+        if node_ids:
+            class_name = f"{type_name}Node"
+            ids_str = ",".join(node_ids)
+            lines.append(f"    class {ids_str} {class_name}")
+
+    lines.append("```")
+    lines.append("")
+
+    return "\n".join(lines)
+
+
 def get_wave_marker(task: str, pack: str = "") -> str:
     """Получить маркер волны из поля task с опциональным PACK.
 
@@ -514,7 +794,13 @@ def resolve_step_reference_flat(ref: str, all_steps: dict) -> str | None:
     return None
 
 
-def generate_mermaid(data: dict, show_all: bool = False, wave_filter: Optional[int] = None, pack_filter: Optional[str] = None) -> str:
+def generate_mermaid(
+    data: dict,
+    show_all: bool = False,
+    wave_filter: Optional[int] = None,
+    pack_filter: Optional[str] = None,
+    expanded_waves: Optional[List[int]] = None
+) -> str:
     """Генерировать Mermaid код - ОДИН БЛОК со всеми шагами.
 
     Args:
@@ -522,10 +808,22 @@ def generate_mermaid(data: dict, show_all: bool = False, wave_filter: Optional[i
         show_all: Если True, показывать все шаги включая hidden: true
         wave_filter: Если указано, показывать только шаги с task="N.*"
         pack_filter: Если указано, показывать только шаги с pack="pack-name"
+        expanded_waves: Если указан список волн, использовать Wave Focus View:
+                       указанные волны показываются полностью,
+                       остальные — как collapsed узлы
     """
     # Нормализуем к плоской структуре
     normalized = data  # Плоский формат
     all_steps = normalized.get("steps", {})
+
+    # === WAVE FOCUS VIEW ===
+    # Если expanded_waves передан — используем логику collapsed по волнам
+    if expanded_waves is not None:
+        return generate_mermaid_with_collapsed_waves(
+            all_steps,
+            expanded_waves,
+            show_all
+        )
 
     # wrappingWidth: ширина текста до переноса (default 200)
     # padding: внутренний отступ узла (default 15)

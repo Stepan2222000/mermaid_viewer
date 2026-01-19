@@ -115,13 +115,72 @@ def _convert_docs_to_list(docs) -> list:
         return [str(d) for d in docs]
 
 
-def get_diagram_data() -> Dict[str, Any]:
-    """Получить данные диаграммы для клиента"""
+def get_waves_info() -> list:
+    """Получить информацию о волнах для UI панели.
+
+    Группирует шаги по номеру волны из поля task (task: '7.1' → волна 7).
+
+    Returns:
+        List[{wave, count}] отсортированный по убыванию номера волны
+    """
+    import config
+    from collections import defaultdict
+
+    yaml_data = config.yaml_data
+    if not yaml_data:
+        return []
+
+    steps = yaml_data.get('steps', {})
+
+    # Подсчитываем узлы по волнам
+    waves: Dict[int, int] = defaultdict(int)
+
+    for step_name, step_data in steps.items():
+        if step_data is None:
+            continue
+
+        # Пропускаем hidden
+        if step_data.get('hidden', False):
+            continue
+
+        # Определяем волну из task
+        task = step_data.get('task', '')
+        if not task or '.' not in str(task):
+            continue
+
+        try:
+            wave_num = int(str(task).split('.')[0])
+            waves[wave_num] += 1
+        except (ValueError, IndexError):
+            continue
+
+    # Формируем результат (сортировка по убыванию волны)
+    result = []
+    for wave_num in sorted(waves.keys(), reverse=True):
+        result.append({
+            'wave': wave_num,
+            'count': waves[wave_num]
+        })
+
+    return result
+
+
+def get_diagram_data(expanded_waves: list = None) -> Dict[str, Any]:
+    """Получить данные диаграммы для клиента.
+
+    Args:
+        expanded_waves: Список номеров волн для полного отображения (например [6, 7]).
+                       Если None — показывается полная диаграмма (все волны expanded).
+    """
     import config
 
     try:
         # Генерируем Mermaid код
-        mermaid_code = generate_mermaid(config.yaml_data, show_all=True)
+        mermaid_code = generate_mermaid(
+            config.yaml_data,
+            show_all=True,
+            expanded_waves=expanded_waves
+        )
 
         # Убираем markdown обёртку если есть
         lines = mermaid_code.strip().split('\n')
@@ -140,16 +199,23 @@ def get_diagram_data() -> Dict[str, Any]:
         # Генерируем маппинг
         mapping = generate_mapping()
 
+        # Получаем информацию о волнах для UI
+        waves_info = get_waves_info()
+
         return {
             'success': True,
             'mermaid': mermaid_only,
             'mapping': mapping,
-            'yaml_path': str(config.yaml_path)
+            'yaml_path': str(config.yaml_path),
+            'waves': waves_info,  # Для UI панели волн
+            'expanded': expanded_waves or []  # Текущий список expanded волн
         }
     except Exception as e:
         return {
             'success': False,
             'error': str(e),
             'mermaid': '',
-            'mapping': {}
+            'mapping': {},
+            'waves': [],
+            'expanded': []
         }

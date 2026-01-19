@@ -104,7 +104,11 @@ class YAMLFileHandler(FileSystemEventHandler):
 
 
 async def notify_file_changed():
-    """Уведомить клиентов об изменении файла"""
+    """Уведомить клиентов об изменении файла.
+
+    Отправляет ПОЛНУЮ диаграмму (expanded_waves=None).
+    Клиенты сами применят свой фильтр при получении.
+    """
     import config
     from yaml_ops import load_yaml_file, get_diagram_data
 
@@ -112,14 +116,16 @@ async def notify_file_changed():
         # Перезагружаем YAML
         load_yaml_file()
 
-        # Получаем новые данные
-        diagram_data = get_diagram_data()
+        # Получаем новые данные (полная диаграмма)
+        diagram_data = get_diagram_data(expanded_waves=None)
 
         if diagram_data['success']:
             message = {
                 'type': 'file_changed',
                 'mermaid': diagram_data['mermaid'],
-                'mapping': diagram_data['mapping']
+                'mapping': diagram_data['mapping'],
+                'waves': diagram_data['waves'],
+                'expanded': []  # Пустой = все expanded
             }
         else:
             message = {
