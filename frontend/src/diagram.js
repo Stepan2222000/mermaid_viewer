@@ -64,6 +64,48 @@ function findNodeByMermaidId(svgElement, mermaidId) {
     return null;
 }
 
+/**
+ * Находит узел, ближайший к центру viewport.
+ * Используется как fallback anchor когда sidebar закрыт.
+ */
+function findCenterViewportNode(svgElement, diagramContainer) {
+    if (!svgElement || !diagramContainer) return null;
+
+    const nodes = svgElement.querySelectorAll('g.node');
+    if (nodes.length === 0) return null;
+
+    const containerRect = diagramContainer.getBoundingClientRect();
+    const viewportCenterX = containerRect.left + containerRect.width / 2;
+    const viewportCenterY = containerRect.top + containerRect.height / 2;
+
+    let closestNode = null;
+    let minDistance = Infinity;
+
+    for (const node of nodes) {
+        const rect = node.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+
+        const nodeCenterX = rect.left + rect.width / 2;
+        const nodeCenterY = rect.top + rect.height / 2;
+
+        const distance = Math.sqrt(
+            Math.pow(nodeCenterX - viewportCenterX, 2) +
+            Math.pow(nodeCenterY - viewportCenterY, 2)
+        );
+
+        if (distance < minDistance) {
+            minDistance = distance;
+            closestNode = node;
+        }
+    }
+
+    if (!closestNode) return null;
+
+    const fullId = closestNode.id || '';
+    const mermaidId = fullId.replace(/^flowchart-/, '').replace(/-\d+$/, '');
+    return mermaidId || null;
+}
+
 export function getPanZoomInstance() {
     return panZoomInstance;
 }
@@ -176,16 +218,22 @@ export async function rerenderDiagram(mermaid, mermaidCode, diagramContainer, no
                     const newNodeCenterX = newRect.left + newRect.width / 2;
                     const newNodeCenterY = newRect.top + newRect.height / 2;
 
+                    // BUG-2 FIX v4: deltaX/Y уже в экранных пикселях
+                    // pan также работает в экранных пикселях (не SVG)
+                    // Знак +: если узел сдвинулся влево (deltaX > 0), нужно pan вправо (+)
                     const deltaX = savedState.nodeScreenPos.x - newNodeCenterX;
                     const deltaY = savedState.nodeScreenPos.y - newNodeCenterY;
 
-                    const zoom = savedState.zoom;
-                    const svgDeltaX = deltaX / zoom;
-                    const svgDeltaY = deltaY / zoom;
-
+                    const currentPan = panZoomInstance.getPan();
                     panZoomInstance.pan({
-                        x: savedState.pan.x - svgDeltaX,
-                        y: savedState.pan.y - svgDeltaY
+                        x: currentPan.x + deltaX,
+                        y: currentPan.y + deltaY
+                    });
+
+                    console.log('BUG-2 v4: Node correction applied', {
+                        oldScreen: savedState.nodeScreenPos,
+                        newScreen: { x: newNodeCenterX, y: newNodeCenterY },
+                        delta: { x: deltaX, y: deltaY }
                     });
                 }
             }
