@@ -49,9 +49,7 @@ import {
     updateSaveStatus,
     notifySaved,
     getCurrentEditNode,  // ИСПРАВЛЕНИЕ BUG-2
-    toggleSidebar,
     isSidebarOpen,
-    setOnSidebarToggle,
     updateNodeMapping,
     saveCurrentNode,     // Для Cmd+S
     getSaveMode          // Для проверки режима
@@ -82,9 +80,7 @@ const zoomInBtn = document.getElementById('zoomInBtn');
 const zoomOutBtn = document.getElementById('zoomOutBtn');
 const fitBtn = document.getElementById('fitBtn');
 const resetBtn = document.getElementById('resetBtn');
-const fullscreenBtn = document.getElementById('fullscreenBtn');
 const searchBtn = document.getElementById('searchBtn');
-const sidebarToggleBtn = document.getElementById('sidebarToggleBtn');
 
 // Search panel
 const searchPanel = document.getElementById('searchPanel');
@@ -408,44 +404,9 @@ function showLoading(show) {
         updateZoomIndicator(zoomIndicator);
     });
 
-    // Fullscreen
-    fullscreenBtn.addEventListener('click', () => {
-        if (!document.fullscreenElement) {
-            viewScreen.requestFullscreen().catch(() => {
-                showToast('Не удалось войти в полноэкранный режим', 'error');
-            });
-        } else {
-            document.exitFullscreen();
-        }
-    });
-
-    document.addEventListener('fullscreenchange', () => {
-        const instance = getPanZoomInstance();
-        if (instance) {
-            setTimeout(() => {
-                resize();
-                fitToScreen();
-                updateZoomIndicator(zoomIndicator);
-            }, 100);
-        }
-    });
-
     // Search button
     searchBtn.addEventListener('click', () => {
         openSearch(searchPanel, searchInput);
-    });
-
-    // Sidebar toggle button
-    sidebarToggleBtn.addEventListener('click', () => {
-        const success = toggleSidebar();
-        if (!success) {
-            showToast('Сначала выберите узел на диаграмме', 'info');
-        }
-    });
-
-    // Callback для обновления состояния кнопки toggle
-    setOnSidebarToggle((isOpen) => {
-        sidebarToggleBtn.classList.toggle('active', isOpen);
     });
 
     // Search input
